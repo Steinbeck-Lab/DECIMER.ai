@@ -1,4 +1,4 @@
-# DECIMER Image Classifier model service. Python 3.11, TensorFlow 2.15.1, CPU only.
+# DECIMER Image Classifier model service. Python 3.11, TensorFlow 2.20 (Keras 3), CPU only.
 #
 # The build context is the REPOSITORY ROOT (path dependency on services/common):
 #   docker build -f deploy/cls.Dockerfile -t localhost/decimer-next/cls:local .

@@ -1,4 +1,4 @@
-# DECIMER Segmentation model service. Python 3.11, TensorFlow 2.15.1, CPU only.
+# DECIMER Segmentation model service. Python 3.11, TensorFlow 2.20 (Keras 3), CPU only.
 #
 # The build context is the REPOSITORY ROOT: the service has a path dependency on services/common.
 # Fetch the weights first (deploy/weights/fetch.sh seg), then:
@@ -13,7 +13,7 @@
 # repository: it switches to opencv-python-headless and pins the project's own build backend
 # (uv-build). A checkout without it can still build with the older fallback --build-arg
 # OPENCV_GUI_LIBS=1, but then runs an unpinned backend. decimer-segmentation is a wheel from PyPI
-# (1.6.0), pinned in services/seg/uv.lock, and the build fails if PyMuPDF (AGPL; no image of this
+# (1.7.1), pinned in services/seg/uv.lock, and the build fails if PyMuPDF (AGPL; no image of this
 # project ships it) is installed. For release builds see the --no-cache note in deploy/README.md.
 #
 # Base image: python 3.11 on Debian 13 (trixie). The wheels are manylinux, so the distribution only
@@ -113,7 +113,7 @@ ENV PATH=/opt/venv/bin:$PATH \
 # library), and numpy, TensorFlow, cv2, pystow, decimer_segmentation and the service's production
 # wiring (decimer_seg.app) import. weights_file() is the path the service's own start-up guard checks,
 # resolved by pystow from PYSTOW_HOME: the file must be there (this exercises pystow on the read-only
-# /models, README.md included). No model is loaded (decimer_segmentation 1.6.0 loads it in
+# /models, README.md included). No model is loaded (decimer_segmentation since 1.6.0 loads it in
 # get_model(), not on import), nothing needs the network. decimer_seg.app comes first: importing the
 # package sets the OpenCV pixel limit before cv2 is imported. PyMuPDF is AGPL: it must not be
 # in the image, not even unused (the pdf extra of decimer-segmentation, or a dev dependency that

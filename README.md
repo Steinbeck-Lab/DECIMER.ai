@@ -9,7 +9,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-CCB363?style=for-the-badge&labelColor=1E3226)](LICENSE)
 
 [![Python](https://img.shields.io/badge/Python-3.11_·_3.12-FBEDC3?style=flat-square&labelColor=1E3226&logo=python&logoColor=FBEDC3)](https://www.python.org)
-[![TensorFlow](https://img.shields.io/badge/TensorFlow-2.15.1-FBEDC3?style=flat-square&labelColor=1E3226&logo=tensorflow&logoColor=FBEDC3)](https://www.tensorflow.org)
+[![TensorFlow](https://img.shields.io/badge/TensorFlow-2.20.0-FBEDC3?style=flat-square&labelColor=1E3226&logo=tensorflow&logoColor=FBEDC3)](https://www.tensorflow.org)
 [![React](https://img.shields.io/badge/React-19-FBEDC3?style=flat-square&labelColor=1E3226&logo=react&logoColor=FBEDC3)](https://react.dev)
 [![Ketcher](https://img.shields.io/badge/Ketcher-3.18-FBEDC3?style=flat-square&labelColor=1E3226)](https://github.com/epam/ketcher)
 [![RDKit](https://img.shields.io/badge/RDKit-✓-FBEDC3?style=flat-square&labelColor=1E3226)](https://www.rdkit.org)
@@ -100,7 +100,7 @@ One job runs through three model services and a chemistry service, behind a smal
 |---|---|
 | [`web/`](web) | React app: Vite, Mantine, one Ketcher editor |
 | [`api/`](api) | FastAPI job API, arq worker on Redis, ingest sidecar, exports |
-| [`services/`](services) | `seg`, `ocsr`, `cls` (TensorFlow 2.15.1) and `chem` (RDKit, CDK, Orthonym), each a small HTTP service |
+| [`services/`](services) | `seg`, `ocsr`, `cls` (TensorFlow 2.20) and `chem` (RDKit, CDK, Orthonym), each a small HTTP service |
 | [`deploy/`](deploy) | Dockerfiles, Compose project, nginx edge, self-hosted GlitchTip |
 | [`golden/`](golden) | The golden-set paper, its labels and the check every model change must pass |
 
