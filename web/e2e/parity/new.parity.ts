@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type BrowserContext, type Page, type Response } from '@playwright/test';
-import { editorPanel, downloadButton, layoutOnCanvas, waitForEditor, watchProblems } from '../helpers';
+import { editorPanel, downloadButton, layoutOnCanvas, menuItem, waitForEditor, watchProblems } from '../helpers';
 import { parseCsv, readZip } from '../live/zip';
 import { markReturningTab } from '../returning';
 import { blankImage, blankPdf, CROP, dir, dragEvents, duplicateIds, Facts, fileFrom, NEGATIVES, overflowX, pasteFile, shot, textImage, type FileSpec } from './shared';
@@ -386,7 +386,7 @@ test('a pasted image (job A): 3 paste, 5 stages, 9 result, 10-12 links and repor
   await shot(page, 'new', 'n18-download-menu');
   const [zipDownload] = await Promise.all([
     page.waitForEvent('download', { timeout: 120_000 }),
-    page.getByRole('menuitem', { name: /^ZIP/ }).click({ noWaitAfter: true }),
+    (await menuItem(page, /^ZIP/)).click({ noWaitAfter: true }),
   ]);
   const zipResponse = await exported;
   mkdirSync(resolve(dir('new'), 'exports'), { recursive: true });
@@ -415,14 +415,14 @@ test('a pasted image (job A): 3 paste, 5 stages, 9 result, 10-12 links and repor
   expect(mol).not.toContain('RDKit');
   const sdfWait = page.waitForResponse((r) => isApi(r, 'POST', `/api/jobs/${jobId}/export`), { timeout: 120_000 });
   await downloadButton(page).click();
-  const [sdfDownload] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /^SDF/ }).click({ noWaitAfter: true })]);
+  const [sdfDownload] = await Promise.all([page.waitForEvent('download'), (await menuItem(page, /^SDF/)).click({ noWaitAfter: true })]);
   await sdfWait;
   const sdfPath = resolve(dir('new'), 'exports', 'new-download.sdf');
   await sdfDownload.saveAs(sdfPath);
   const sdf = readFileSync(sdfPath, 'utf8');
   const csvWait = page.waitForResponse((r) => isApi(r, 'POST', `/api/jobs/${jobId}/export`), { timeout: 120_000 });
   await downloadButton(page).click();
-  const [csvDownload] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: /^CSV/ }).click({ noWaitAfter: true })]);
+  const [csvDownload] = await Promise.all([page.waitForEvent('download'), (await menuItem(page, /^CSV/)).click({ noWaitAfter: true })]);
   await csvWait;
   const csvPath = resolve(dir('new'), 'exports', 'new-download.csv');
   await csvDownload.saveAs(csvPath);

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, type Page, type Response } from '@playwright/test';
-import { editorPanel, downloadButton, layoutOnCanvas, waitForEditor, watchProblems } from '../helpers';
+import { editorPanel, downloadButton, layoutOnCanvas, menuItem, waitForEditor, watchProblems } from '../helpers';
 import { readZip } from '../live/zip';
 import { test } from '../returning';
 import { CROP, dir, Facts, fileFrom, pasteFile, shot } from './shared';
@@ -93,7 +93,7 @@ test('WebKit: no Safari warning, the working view animates, Ketcher 3.18 loads, 
   await downloadButton(page).click();
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: 120_000 }),
-    page.getByRole('menuitem', { name: /^ZIP/ }).click({ noWaitAfter: true }),
+    (await menuItem(page, /^ZIP/)).click({ noWaitAfter: true }),
   ]);
   expect((await exported).status()).toBe(200);
   const path = resolve(dir('webkit'), 'webkit-download.zip');
