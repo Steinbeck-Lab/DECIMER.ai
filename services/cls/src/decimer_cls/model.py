@@ -1,9 +1,11 @@
 """The `cls` model: says whether one image shows a chemical structure.
 
-`decimer_image_classifier` imports TensorFlow and loads its EfficientNetB0 SavedModel (shipped
-inside the package) when `DecimerImageClassifier()` is built. This module therefore touches it only
-inside `ClsModel.load()`, so importing the service module stays fast and the pure logic can be
-tested with an injected `score_fn` and no TensorFlow at all.
+`decimer_image_classifier` imports TensorFlow and its constructor loads the EfficientNetB0
+SavedModel (shipped inside the package) with `keras.models.load_model`, which Keras 3 refuses for a
+SavedModel directory. This module therefore touches the library only inside `ClsModel.load()` (so
+importing the service module stays fast and the pure logic can be tested with an injected `score_fn`
+and no TensorFlow at all), and there it does not call the constructor: it loads the same directory
+with `keras.layers.TFSMLayer` and gives the library's own methods that layer as their model.
 
 Decision rule (identical to the earlier Laravel version of decimer.ai, which calls
 `is_chemical_structure(img=path)`): the library
@@ -19,12 +21,14 @@ and tRNS images get the same treatment instead of having their alpha channel dro
 from __future__ import annotations
 
 import io
-import logging
 import math
 import threading
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
+import numpy as np
+import numpy.typing as npt
 from PIL import Image, ImageDraw
 
 # `DecimerImageClassifier.is_chemical_structure(threshold=0.000089)`; a slow test checks that the
@@ -55,20 +59,52 @@ SUPPORTED_MODES = frozenset(
 ScoreFn = Callable[[Image.Image], float]
 
 
-def _real_score_fn() -> ScoreFn:
-    import tensorflow as tf
-    from decimer_image_classifier import DecimerImageClassifier
+# The SavedModel's serving signature: one input, one output ("dense", shape (1, 1)): the logit.
+_SERVING_ENDPOINT = "serving_default"
 
-    # Keras predict() draws a progress bar on stdout for every call. Interactive logging off moves
-    # it to the "absl" logger as one INFO line per request, and that logger goes to WARNING so the
-    # JSON log keeps only the service's own "inferred" line.
-    logging.getLogger("absl").setLevel(logging.WARNING)
-    classifier = DecimerImageClassifier()  # loads the SavedModel; sets CUDA_VISIBLE_DEVICES=0
+
+class _LayerAsPredictor:
+    """Gives a Keras 3 `TFSMLayer` the `predict(batch)` the library's `get_classifier_score` calls.
+
+    The library takes the logit as `predictions[0]` of a numpy array; a TFSMLayer returns a dict
+    of tensors (`{"dense": <(1, 1) tensor>}`), so this hands back that one output as an array.
+    Unlike Keras' `predict()`, calling the layer draws no progress bar.
+    """
+
+    def __init__(self, layer: Callable[[Any], Any]) -> None:
+        self._layer = layer
+
+    def predict(self, batch: Any) -> npt.NDArray[Any]:
+        result = self._layer(batch)
+        if isinstance(result, Mapping):
+            if len(result) != 1:
+                raise RuntimeError(f"expected one model output, got {sorted(result)}")
+            (result,) = result.values()
+        return np.asarray(result)
+
+
+def _load_classifier() -> Any:
+    """A `DecimerImageClassifier` whose model is the package SavedModel, read through TFSMLayer."""
+    import decimer_image_classifier as library
+    import keras
+
+    # Not `DecimerImageClassifier()`: its constructor is where `keras.models.load_model` runs and
+    # fails. The library's methods are used as they are (resize, grayscale, `img_to_array`,
+    # `preprocess_input`, sigmoid) on an instance made without it, whose `model` is the SavedModel
+    # in the package's `model/` directory read through TFSMLayer. What the constructor also did
+    # (CUDA_VISIBLE_DEVICES=0 and GPU memory growth) is a no-op on this CPU-only service.
+    model_dir = Path(library.__file__).parent / "model"
+    layer = keras.layers.TFSMLayer(str(model_dir), call_endpoint=_SERVING_ENDPOINT)
+    classifier = library.DecimerImageClassifier.__new__(library.DecimerImageClassifier)
+    classifier.model = _LayerAsPredictor(layer)
+    return classifier
+
+
+def _real_score_fn() -> ScoreFn:
+    classifier = _load_classifier()
 
     def score(image: Image.Image) -> float:
-        # The switch is thread-local in Keras, and requests run on whichever worker thread is free,
-        # so it has to be set here and not once in load().
-        tf.keras.utils.disable_interactive_logging()
+        # One call at a time: ClsModel._score holds a lock around it.
         return float(classifier.get_classifier_score(image))
 
     return score

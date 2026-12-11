@@ -16,7 +16,7 @@ project never requests it under the fallback backend.
 --- a/services/cls/pyproject.toml
 +++ b/services/cls/pyproject.toml
 @@ -55,6 +55,15 @@
-     "tensorflow==2.15.1",
+     "tensorflow==2.20.0",
      "ipyplot ; sys_platform == 'never'",
  ]
 +# Build backends are pinned too (deploy/patches). decimer-image-classifier is built from source at

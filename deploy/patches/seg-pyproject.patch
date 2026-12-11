@@ -15,7 +15,7 @@ an override with a marker that never matches (the trick services/cls uses for ip
 sdist-only opencv-python entry in the lock, and the next `uv lock` after any manifest change (a pin, a new
 dependency) failed with "Failed to download and build opencv-python==4.11.0.86". exclude-dependencies has
 no such entry: a re-lock after a changed pin works (checked in a scratch copy).
-decimer-segmentation 1.6.0 (the release; before it, git commit 6914cac) still declares opencv-python, so
+decimer-segmentation 1.7.1 (and 1.6.0 and, before them, git commit 6914cac) still declares opencv-python, so
 the exclusion is still needed.
 Without this patch, build the image with --build-arg OPENCV_GUI_LIBS=1 instead.
 
@@ -26,8 +26,8 @@ non-reproducible, although uv.lock pins every runtime package. [tool.uv] build-c
 pins uv-build, the projects' own backend, to the version CI uses (0.13.5). uv.lock records the
 constraints in its [manifest], so `uv sync --locked` needs the lock refreshed after the patch:
 apply-pyproject-patches.sh does it. While decimer-segmentation was a git dependency this list also pinned
-setuptools 84.0.0 for its build (a setup.py project, built from source at install time); 1.6.0 is
-a wheel from PyPI, so no third-party backend runs for seg any more and that pin is gone. cls and chem
+setuptools 84.0.0 for its build (a setup.py project, built from source at install time); 1.6.0 and
+later are wheels from PyPI, so no third-party backend runs for seg any more and that pin is gone. cls and chem
 still have git dependencies and still pin theirs (cls-pyproject.patch, chem-pyproject.patch).
 
 --- a/services/seg/pyproject.toml
@@ -36,7 +36,7 @@ still have git dependencies and still pin theirs (cls-pyproject.patch, chem-pypr
      "numpy==1.26.3",
 -    "opencv-python>=4.11.0.86",
 +    "opencv-python-headless==4.11.0.86",
-     "protobuf==4.25.9",
+     "protobuf>=5.29.6,<7",
 @@ -48,2 +48,19 @@
  ]
 +
@@ -52,7 +52,7 @@ still have git dependencies and still pin theirs (cls-pyproject.patch, chem-pypr
 +# The project's own build backend is pinned too (deploy/patches): `uv sync --no-editable` builds
 +# decimer-seg and decimer-service from source in an isolated environment, and without this uv takes
 +# the newest uv-build that [build-system] allows. CI uses 0.13.5. decimer-segmentation itself is a
-+# wheel from PyPI (1.6.0), so no third-party build backend runs at install time.
++# wheel from PyPI (1.7.1), so no third-party build backend runs at install time.
 +build-constraint-dependencies = [
 +    "uv-build==0.13.5",
 +]

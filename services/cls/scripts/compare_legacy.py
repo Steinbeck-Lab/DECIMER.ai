@@ -1,10 +1,12 @@
 """Print, for the 20 crops the earlier Laravel version of decimer.ai classified, its flag, this
 service's flag and the raw score.
 
-Also calls the library exactly as the earlier version does (`get_classifier_score(path)`, from an
-empty temporary working directory because the library writes caffeine_mod.png there) and shows
-whether the score this service computes is the same number. Prints load time, per-crop time and
-process memory.
+Also calls the library as the earlier version does (`get_classifier_score(path)`, from an empty
+temporary working directory because the library writes caffeine_mod.png there) and shows whether
+the score this service computes is the same number. The model behind that call is loaded the way
+the service loads it (the library's own constructor does not work on Keras 3), so this checks the
+service's decoding and transparency handling against the library's, not TensorFlow versions.
+Prints load time, per-crop time and process memory.
 
     TF_NUM_INTRAOP_THREADS=2 TF_NUM_INTEROP_THREADS=1 uv run python scripts/compare_legacy.py
 """
@@ -17,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from decimer_cls.model import THRESHOLD, ClsModel
+from decimer_cls.model import THRESHOLD, ClsModel, _load_classifier
 
 REPO = Path(__file__).resolve().parents[3]
 RUN = REPO / "golden" / "runs" / "legacy-20261022-140954"
@@ -42,10 +44,8 @@ def main() -> None:
     model.load()
     print(f"load: {time.perf_counter() - start:.2f} s   [{memory()}]")
 
-    from decimer_image_classifier import DecimerImageClassifier
-
     # a second copy, only to call it the way the earlier version does
-    library = DecimerImageClassifier()
+    library = _load_classifier()
 
     print(f"threshold {THRESHOLD}: structure when score <= threshold\n")
     print(COLUMNS.format("crop", "legacy", "service", "score", "x thr", "lib score", "ms"))

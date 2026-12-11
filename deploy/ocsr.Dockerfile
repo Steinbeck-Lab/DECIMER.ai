@@ -1,5 +1,5 @@
 # DECIMER Image Transformer (OCSR) model service. Python 3.11,
-# TensorFlow 2.15.1, decimer 2.8.1, CPU only.
+# TensorFlow 2.20 (Keras 3), decimer 2.8.1, CPU only.
 #
 # The build context is the REPOSITORY ROOT (path dependency on services/common). Fetch the weights
 # first (deploy/weights/fetch.sh ocsr), then:

@@ -4,6 +4,8 @@ import math
 import subprocess
 import sys
 import threading
+import types
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -347,7 +349,8 @@ def test_load_keeps_an_injected_classifier_and_does_not_import_tensorflow() -> N
         "import sys\n"
         "from decimer_cls.model import ClsModel\n"
         "ClsModel(lambda image: 0.5).load()\n"
-        "bad = [m for m in ('tensorflow', 'decimer_image_classifier') if m in sys.modules]\n"
+        "libs = ('tensorflow', 'keras', 'decimer_image_classifier')\n"
+        "bad = [m for m in libs if m in sys.modules]\n"
         "assert not bad, bad\n"
     )
     subprocess.run([sys.executable, "-I", "-c", code], check=True, timeout=60)
@@ -412,3 +415,106 @@ def test_selftest_and_infer_never_run_the_classifier_at_the_same_time() -> None:
 
     assert len(scorer.calls) == 3 + 2  # three requests, and the selftest's hexagon and blank
     assert scorer.max_overlap == 1
+
+
+# --- the real loader, with TensorFlow and the library replaced by stand-ins ------------------
+
+
+class FakeTFSMLayer:
+    """Stands in for `keras.layers.TFSMLayer`: records how it was built, answers like it."""
+
+    built: list[tuple[str, dict[str, Any]]] = []
+
+    def __init__(self, filepath: str, **kwargs: Any) -> None:
+        self.built.append((filepath, kwargs))
+
+    def __call__(self, batch: Any) -> dict[str, Any]:
+        # The real layer returns {"dense": tensor of shape (1, 1)}: the logit.
+        return {"dense": np.full((1, 1), -4.0, dtype=np.float32)}
+
+
+class FakeLibrary:
+    """Stands in for `DecimerImageClassifier`: its constructor is where Keras 3 fails."""
+
+    def __init__(self) -> None:
+        raise AssertionError("the constructor loads the model with keras.models.load_model")
+
+    def get_classifier_score(self, img: Image.Image) -> Any:
+        # The library's last steps: logit from `self.model.predict`, then a sigmoid.
+        predictions = self.model.predict(np.zeros((1, 224, 224, 3), dtype=np.float32))
+        return (1.0 / (1.0 + np.exp(-predictions[0])))[0]
+
+
+@pytest.fixture
+def fake_stack(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """`keras` and `decimer_image_classifier` as stand-ins; returns the fake package directory."""
+    FakeTFSMLayer.built = []
+    keras = types.ModuleType("keras")
+    keras.layers = types.SimpleNamespace(TFSMLayer=FakeTFSMLayer)  # type: ignore[attr-defined]
+    package = tmp_path / "decimer_image_classifier"
+    library = types.ModuleType("decimer_image_classifier")
+    library.__file__ = str(package / "__init__.py")
+    library.DecimerImageClassifier = FakeLibrary  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "keras", keras)
+    monkeypatch.setitem(sys.modules, "decimer_image_classifier", library)
+    return package
+
+
+def test_the_real_loader_reads_the_packages_savedmodel_through_tfsmlayer(fake_stack: Path) -> None:
+    model_module._real_score_fn()
+
+    assert FakeTFSMLayer.built == [
+        (str(fake_stack / "model"), {"call_endpoint": "serving_default"})
+    ]
+
+
+def test_the_real_loader_never_runs_the_librarys_constructor(fake_stack: Path) -> None:
+    # FakeLibrary() raises; the loader must build the instance without it and still score with the
+    # library's own method on top of the layer's output.
+    score = model_module._real_score_fn()
+
+    assert score(_blank_rgb()) == pytest.approx(1.0 / (1.0 + math.exp(4.0)), rel=1e-6)
+
+
+def test_a_model_that_loads_through_the_real_loader_works_inside_clsmodel(fake_stack: Path) -> None:
+    model = ClsModel()
+    model.load()
+
+    assert model.infer(image_bytes(), {}) == {
+        "is_structure": False,
+        "score": pytest.approx(1.0 / (1.0 + math.exp(4.0)), rel=1e-6),
+    }
+
+
+def _blank_rgb() -> Image.Image:
+    return Image.new("RGB", (16, 16), "white")
+
+
+def test_layer_adapter_hands_back_the_single_output_as_an_array_untouched() -> None:
+    seen: list[Any] = []
+    logit = np.array([[-11.5]], dtype=np.float32)
+
+    def layer(batch: Any) -> dict[str, Any]:
+        seen.append(batch)
+        return {"dense": logit}
+
+    batch = np.zeros((1, 224, 224, 3), dtype=np.float32)
+    result = model_module._LayerAsPredictor(layer).predict(batch)
+
+    assert seen == [batch] and seen[0] is batch
+    assert isinstance(result, np.ndarray)
+    assert result.dtype == np.float32
+    assert result.shape == (1, 1)
+    assert result[0][0] == logit[0][0]
+
+
+def test_layer_adapter_accepts_a_layer_that_returns_the_tensor_itself() -> None:
+    result = model_module._LayerAsPredictor(lambda batch: [[0.25]]).predict(object())
+    assert result.shape == (1, 1)
+    assert result[0][0] == 0.25
+
+
+def test_layer_adapter_refuses_a_model_with_more_than_one_output() -> None:
+    layer = model_module._LayerAsPredictor(lambda batch: {"a": [[1.0]], "b": [[2.0]]})
+    with pytest.raises(RuntimeError, match="one model output"):
+        layer.predict(object())

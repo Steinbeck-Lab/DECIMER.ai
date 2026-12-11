@@ -2,7 +2,7 @@
 
 DECIMER Image Classifier model service. It receives **one image** (normally a crop from `seg`) and says whether it shows a chemical structure. It builds on the shared skeleton in `../common` (`decimer_service.create_app`), so `/healthz`, `/readyz`, the bounded `/infer` queue, and the 422/500/503 behaviour are described in `../common/README.md`. `decimer_cls.app` holds the production wiring (`LIMITS`, `build_app()`), as in `seg`.
 
-The model is `decimer-image-classifier` pinned to git commit `146b00b` (the same commit the earlier Laravel version of decimer.ai installs), an EfficientNetB0, on TensorFlow 2.15.1 and Python 3.11. CPU only. One replica, one inference at a time.
+The model is `decimer-image-classifier` pinned to git commit `146b00b` (the same commit the earlier Laravel version of decimer.ai installs), an EfficientNetB0, on TensorFlow 2.20 (Keras 3.16) and Python 3.11. CPU only. One replica, one inference at a time.
 
 ## Run
 
@@ -82,7 +82,7 @@ That is about 8.6 MB per megapixel (5.7 for grayscale), and it is flat across mo
 
 **Sizing the container limit.** The worst case for one process is the resident set after a long run (1.09 GB after 600 requests, below), plus 0.43 GB for one 50 Mpx request (only one runs at a time), plus the request bodies. The skeleton reads each body into memory (up to 20 MiB) before it decides whether to queue or refuse, so every connection in flight holds up to 20 MiB: 17 slots (1 running + 16 waiting) is 0.34 GB, and requests that are then refused with 503 held theirs briefly too. That adds up to about 1.8 GB on a fresh process and 1.9 GB after 600 requests, so a limit of 2 GB is too tight; **2.5 GB is a reasonable start**, to be confirmed by the soak. Put a request-rate or connection limit in front if the service is ever reachable by more than the worker.
 
-**RSS grows with every request.** Two 600-request runs measured about 57 KB and about 100 KB per request. In the second (sequential, the 20 golden crops, after 30 warm-up requests): RSS 1,032,588 kB, then 1,046,628 / 1,051,468 / 1,061,864 / 1,071,240 / 1,082,704 / 1,094,432 kB at every 100 requests, roughly linear. It was not investigated. Calling Keras `predict()` once per request (which is what the library does) is the usual suspect for this, but that is a hypothesis, not a finding. A soak of a few thousand requests that watches RSS would either find the cause or set the container limit and restart policy with the growth in mind.
+**RSS grows with every request.** Two 600-request runs measured about 57 KB and about 100 KB per request. In the second (sequential, the 20 golden crops, after 30 warm-up requests): RSS 1,032,588 kB, then 1,046,628 / 1,051,468 / 1,061,864 / 1,071,240 / 1,082,704 / 1,094,432 kB at every 100 requests, roughly linear. It was not investigated. Calling Keras `predict()` once per request (which is what the library does) was the usual suspect, but that is a hypothesis, not a finding. These numbers are from TF 2.15.1 and `predict()`; since TF 2.20 the service calls the SavedModel through `keras.layers.TFSMLayer` instead (no `predict()`), and the growth has not been measured again. A soak of a few thousand requests that watches RSS would either find the cause or set the container limit and restart policy with the growth in mind.
 
 ## Weights
 
@@ -95,11 +95,11 @@ The weights ship **inside the Python package**; nothing is downloaded at install
 | `variables/variables.data-00000-of-00001` | `d4153f669cb35242739d0b901f5b9083d31acd5fcdb8d2c46d2a3589f9d1ed5a` |
 | `variables/variables.index` | `bc74ce41019f517f4f766868d6b037566dbdf9da307af2414eb28ec7263680d6` |
 
-These are byte-identical to the files the earlier version ships (it installs the same commit), so the model is the same one; only TensorFlow differs (2.7.0 there, 2.15.1 here). The hashes can be checked at image build time.
+These are byte-identical to the files the earlier version ships (it installs the same commit), so the model is the same one; only TensorFlow differs (2.7.0 there, 2.20 here, which reads the SavedModel through `keras.layers.TFSMLayer`, see below). The hashes can be checked at image build time.
 
 ## Dependencies
 
-`decimer-image-classifier` 1.0.1 declares `tensorflow==2.12.0` and `ipyplot`. The earlier version's image installs it with `pip --no-deps`; here `[tool.uv] override-dependencies` swaps in `tensorflow==2.15.1` and drops `ipyplot` (a notebook plotting helper the library never imports) with a marker that never matches. Pins: tensorflow 2.15.1 (Keras 2.15), numpy 1.26.3, protobuf 4.25.1, Pillow from the lock file. Pillow's `Image.LANCZOS` (which the library uses) still exists in the locked version.
+`decimer-image-classifier` 1.0.1 declares `tensorflow==2.12.0` and `ipyplot`. The earlier version's image installs it with `pip --no-deps`; here `[tool.uv] override-dependencies` swaps in `tensorflow==2.20.0` and drops `ipyplot` (a notebook plotting helper the library never imports) with a marker that never matches. Pins: tensorflow 2.20.0 (Keras 3.16, with a `keras>=3.15.0` floor), numpy 1.26.3, protobuf 6.33 (`>=5.29.6,<7`), Pillow from the lock file. Pillow's `Image.LANCZOS` (which the library uses) still exists in the locked version.
 
 ## Tests
 
@@ -109,7 +109,7 @@ uv run pytest -m slow       # the real model: agreement with the earlier version
 uv run ruff check . && uv run ruff format --check . && uv run mypy
 ```
 
-The fast tests use an injected scoring function (a stand-in that returns a numpy float32 like the library does, and does the library's first grayscale conversion so unusable images fail in it too) and cover the response shape and types, the threshold rule including the boundary, the selftest's two answers, decoding failures, the format allow-list, the pixel cap from the header, pixel modes, transparency (including a pixel comparison with the library's own recipe), EXIF orientation, the lock, the production limits and the 20 MiB boundary, and the HTTP app through `httpx.ASGITransport` with the lifespan. Every behaviour above was checked by breaking the code and watching a test fail.
+The fast tests use an injected scoring function (a stand-in that returns a numpy float32 like the library does, and does the library's first grayscale conversion so unusable images fail in it too) and cover the response shape and types, the threshold rule including the boundary, the selftest's two answers, decoding failures, the format allow-list, the pixel cap from the header, pixel modes, transparency (including a pixel comparison with the library's own recipe), EXIF orientation, the lock, the production limits and the 20 MiB boundary, the real loader's wiring with stand-ins for Keras and the library (the library's constructor is never called, `TFSMLayer` gets the package's `model/` directory and the `serving_default` endpoint, and the library's own `get_classifier_score` scores on top of it), and the HTTP app through `httpx.ASGITransport` with the lifespan. Every behaviour above was checked by breaking the code and watching a test fail.
 
 The slow tests run the whole service path (lifespan load, production limits, `/infer`) on the crops of the committed run of the earlier version, `golden/runs/legacy-20261022-140954`: rows 0 to 19 have its `classifier` flag (rows 20 to 31 have none, because it caps a job at 20 structures). **The check is that the flag agrees on all 20** (18 structures, 2 non-structures; the test fails if either answer is missing from the fixture). They also call `ClsModel.selftest()` directly on the real model, check that a request prints nothing from Keras (including on a brand-new thread), writes nothing into the working directory, that a LAB image is a 422 on the real library, and that the threshold still matches the library.
 
@@ -121,9 +121,10 @@ TF_NUM_INTRAOP_THREADS=2 TF_NUM_INTEROP_THREADS=1 uv run python scripts/compare_
 
 ## Things to know about `decimer_image_classifier`
 
-- `DecimerImageClassifier()` imports TensorFlow and loads the model, so `ClsModel` builds it only inside `load()`; importing `decimer_cls.model` is cheap and the fast tests never touch TensorFlow.
-- Its constructor sets `CUDA_VISIBLE_DEVICES=0` and enables GPU memory growth. On this CPU-only service both are no-ops.
-- `model.predict` draws a progress bar on stdout. The service turns Keras interactive logging off (it is a **thread-local** flag, so it is set on every call, not once at load) and sets the `absl` logger to WARNING, so the JSON log has only the service's own `inferred` line per request.
-- `/readyz` is not behind the `/infer` gate, so a selftest can overlap a request. A lock inside `ClsModel` makes the two take turns instead of calling one Keras model from two threads.
+- Importing `decimer_image_classifier` imports TensorFlow, so `ClsModel` does it only inside `load()`; importing `decimer_cls.model` is cheap and the fast tests never touch TensorFlow.
+- **The library's constructor is not called.** It loads the model with `keras.models.load_model(<SavedModel directory>)`, which Keras 3 (TF 2.20) refuses for a legacy SavedModel. `load()` reads the same `model/` directory with `keras.layers.TFSMLayer(..., call_endpoint="serving_default")` and puts the layer, wrapped so that it has a `predict()` that returns the one output as an array, on an instance of `DecimerImageClassifier` made without its constructor. Everything else is the library's own code, unchanged: `get_classifier_score` does the grayscale conversion, the resize, `img_to_array`, `preprocess_input` and the sigmoid. In the feasibility check on the VM (2026-12-11) the scores agreed with TF 2.15 to within 8.5e-6 on 46 images and every yes/no was the same.
+- The constructor also set `CUDA_VISIBLE_DEVICES=0` and enabled GPU memory growth. On this CPU-only service both were no-ops, so they are not repeated.
+- The old `model.predict` drew a progress bar on stdout (which needed Keras interactive logging off on every thread and the `absl` logger at WARNING). Calling the layer draws nothing, so none of that is needed; the slow tests that check a request adds nothing to stdout or the logs, also from a brand-new thread, stay as a guard.
+- `/readyz` is not behind the `/infer` gate, so a selftest can overlap a request. A lock inside `ClsModel` makes the two take turns instead of calling one model from two threads.
 - Pillow is given an allow-list of formats. Pillow can open many more, and EPS shells out to Ghostscript on load.
 - Pillow's `convert("L")` clips 16-bit grayscale values above 255 to white (`I;16` is accepted). That is the library's own conversion and the service does not rescale, so a 16-bit grayscale PNG comes out mostly white. Not compared with the earlier version (its Pillow is older); no known caller sends them.

@@ -114,7 +114,8 @@ def test_threshold_is_still_the_librarys_default() -> None:
 async def test_a_request_adds_no_keras_progress_output(
     client: httpx.AsyncClient, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
-    # predict() draws a progress bar on stdout, or logs it via absl; neither belongs in the logs.
+    # Keras predict() draws a progress bar on stdout (or logs it via absl); the service calls the
+    # SavedModel through TFSMLayer, which draws none. Neither belongs in the logs.
     crop = CROPS[0].path
     with caplog.at_level(logging.INFO):
         r = await client.post(
@@ -141,8 +142,9 @@ async def test_classifying_an_rgba_crop_writes_nothing_to_the_working_directory(
 async def test_progress_output_is_silenced_on_a_thread_that_did_not_load_the_model(
     model: ClsModel, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
-    # Keras' interactive-logging switch is thread-local. The model was loaded on a worker thread of
-    # the lifespan; a request can land on any other thread, so check one that is brand new.
+    # Keras' predict() progress switch is thread-local, which is why this test exists; the service
+    # no longer calls predict(), and this stays as a guard. The model was loaded on a worker thread
+    # of the lifespan; a request can land on any other thread, so check one that is brand new.
     data = CROPS[0].path.read_bytes()
     results: list[dict[str, object]] = []
     thread = threading.Thread(target=lambda: results.append(model.infer(data, {})))
