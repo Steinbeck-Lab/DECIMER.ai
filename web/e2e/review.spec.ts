@@ -6,6 +6,7 @@ import {
   editorPanel,
   fixtureImage,
   layoutOnCanvas,
+  menuItem,
   tile,
   waitForEditor,
   watchProblems,
@@ -213,7 +214,7 @@ test('one export at a time: while it runs the Download button is off, and only o
 
   await button.click();
   // `noWaitAfter`: a click that starts a download otherwise does not return until the download has finished.
-  await page.getByRole('menuitem', { name: /^ZIP/ }).click({ noWaitAfter: true });
+  await (await menuItem(page, /^ZIP/)).click({ noWaitAfter: true });
   await expect(button).toBeDisabled();
   await expect(button).toHaveAttribute('aria-busy', 'true');
   await expect(button).toContainText('Preparing the download');

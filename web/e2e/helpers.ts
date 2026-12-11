@@ -98,6 +98,18 @@ export function downloadButton(page: Page): Locator {
   return page.getByRole('main').getByRole('button', { name: /^Download/ });
 }
 
+/**
+ * An item of the open Download menu, once it is fully on screen. Until Floating UI has placed the dropdown, an item can
+ * sit off-screen (at the top left of the document, or below the fold before the flip). A click then makes Playwright
+ * scroll, the Download button leaves the viewport, and Mantine's `hideDetached` sets the dropdown to `display: none` while
+ * the button is out of view, so the click retries until the test times out.
+ */
+export async function menuItem(page: Page, name: RegExp): Promise<Locator> {
+  const item = page.getByRole('menuitem', { name });
+  await expect(item).toBeInViewport({ ratio: 1 });
+  return item;
+}
+
 /** Waits for Ketcher's toolbar, then for Indigo to have put the molecule on the canvas. */
 export async function waitForEditor(page: Page, settleMs = 1500): Promise<void> {
   await page.waitForSelector('[data-testid=top-toolbar]', { state: 'attached', timeout: 90_000 });

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test, type BrowserContext, type Download, type Page, type Response } from '@playwright/test';
-import { editorPanel, downloadButton, layoutOnCanvas, waitForEditor, watchProblems } from '../helpers';
+import { editorPanel, downloadButton, layoutOnCanvas, menuItem, waitForEditor, watchProblems } from '../helpers';
 import { markReturningTab } from '../returning';
 import { parseCsv, readZip } from './zip';
 
@@ -131,7 +131,7 @@ async function exportAs(format: 'zip' | 'sdf' | 'csv', item: RegExp) {
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: 120_000 }),
     // `noWaitAfter`: the download starts after the API has answered, not at the click.
-    page.getByRole('menuitem', { name: item }).click({ noWaitAfter: true }),
+    (await menuItem(page, item)).click({ noWaitAfter: true }),
   ]);
   const response = await answered;
   const body = await readDownload(download);
