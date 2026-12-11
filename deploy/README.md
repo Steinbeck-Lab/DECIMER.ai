@@ -10,7 +10,7 @@ namespace that somebody else could own.
 |---|---|
 | `compose.yaml` | The project: redis, `usage` (the usage counter's Redis), seg, cls, ocsr (replicated), chem, `ingest` (the ingest sidecar), api, worker, `worker-fast` (the fast lane), sweep, edge, GlitchTip with its Postgres and `glitchtip-gate` |
 | `.env.example` | Every setting a deployment sets (copy to `deploy/.env`, which is never committed) |
-| `seg.Dockerfile`, `cls.Dockerfile`, `ocsr.Dockerfile` | The TensorFlow 2.15.1 model services (Python 3.11), weights baked in and checked |
+| `seg.Dockerfile`, `cls.Dockerfile`, `ocsr.Dockerfile` | The TensorFlow 2.20 model services (Python 3.11), weights baked in and checked |
 | `chem.Dockerfile` | Python 3.12, a Temurin 21 JRE, Orthonym with its two jars and the CDK 2.8 jar |
 | `api.Dockerfile` | Python 3.12; one image for the API, the worker, the sweep, the ingest sidecar and the usage command |
 | `web.Dockerfile` | Node 24 build of the React app, then nginx with the app and the edge configuration |

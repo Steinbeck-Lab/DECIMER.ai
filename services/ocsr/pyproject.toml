@@ -10,16 +10,15 @@ requires-python = "==3.11.*"
 dependencies = [
     "decimer==2.8.1",
     "decimer-service",
+    # TensorFlow 2.20 asks for keras>=3.10; the floor keeps a later re-lock off Keras releases with open
+    # security alerts (3.16.0 is locked).
+    "keras>=3.15.0",
     "numpy==1.26.3",
     "opencv-python-headless==4.11.0.86",
     "pillow>=13.0.0",
-    "protobuf==4.25.9",
+    "protobuf>=5.29.6,<7",
     "pystow",
-    "tensorflow==2.15.1",
-    # Linux arm64 only (e.g. Docker on Apple Silicon): tensorflow's aarch64 wheel is an empty wrapper around
-    # tensorflow-cpu-aws. uv locks a version's dependencies from one wheel's metadata, and here it took a macOS
-    # wheel's, which lacks the tensorflow-cpu-aws requirement that the Linux and Windows wheels declare.
-    "tensorflow-cpu-aws==2.15.1 ; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "tensorflow==2.20.0",
 ]
 
 [build-system]

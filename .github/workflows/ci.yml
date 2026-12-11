@@ -127,8 +127,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # api and web must stay clean; model services are frozen at TF 2.15.1,
-          # so their findings are reported but do not fail CI.
+          # api and web must stay clean; the model services (TensorFlow 2.20 and its dependencies)
+          # are advisory, so their findings are reported but do not fail CI.
           - { path: api, exit-code: "1" }
           - { path: web, exit-code: "1" }
           - { path: services, exit-code: "0" }

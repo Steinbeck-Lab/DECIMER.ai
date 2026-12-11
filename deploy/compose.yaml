@@ -303,7 +303,7 @@ services:
       replicas: ${SEG_REPLICAS:-2}
     environment:
       # Per replica: the compute threads of one replica. The numbers across all replicas are balanced in
-      # deploy/README.md ("Replicas, threads and memory"); OMP, OpenBLAS, MKL and numba are held to the same
+      # deploy/README.md ("Replicas, threads and memory"); OMP, OpenBLAS and MKL are held to the same
       # count so the libraries under TensorFlow (numpy, OpenCV's bundled BLAS) do not start one thread
       # per core in every replica.
       TF_NUM_INTRAOP_THREADS: ${SEG_TF_INTRAOP_THREADS:-2}
@@ -311,7 +311,6 @@ services:
       OMP_NUM_THREADS: ${SEG_TF_INTRAOP_THREADS:-2}
       OPENBLAS_NUM_THREADS: ${SEG_TF_INTRAOP_THREADS:-2}
       MKL_NUM_THREADS: ${SEG_TF_INTRAOP_THREADS:-2}
-      NUMBA_NUM_THREADS: ${SEG_TF_INTRAOP_THREADS:-2}
       # Pages above this many pixels get a 422 from seg. Do not raise it: the API admits up to 50 MP, and the
       # worker sends seg a smaller copy of every page above SEG_INPUT_MAX_PIXELS (25 MP) or 36 MiB encoded
       # (worker/files.py `fit_png`; the crops are cut from the full page), so no page reaches

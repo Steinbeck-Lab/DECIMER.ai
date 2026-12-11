@@ -8,6 +8,7 @@ import {
   fixtureImage,
   downloadButton,
   layoutOnCanvas,
+  menuItem,
   tile,
   waitForCanvas,
   waitForEditor,
@@ -125,7 +126,7 @@ test('Reset puts the recognised structure back on the canvas and in the store', 
 
 async function readDownload(page: Page, format: RegExp) {
   await downloadButton(page).click();
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: format }).click()]);
+  const [download] = await Promise.all([page.waitForEvent('download'), (await menuItem(page, format)).click()]);
   const stream = await download.createReadStream();
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(chunk as Buffer);

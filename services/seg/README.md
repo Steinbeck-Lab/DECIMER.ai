@@ -2,7 +2,7 @@
 
 DECIMER Segmentation model service. It receives **one page image** and returns the chemical structures found on it, as boxes and PNG crops, in reading order. It builds on the shared skeleton in `../common` (`decimer_service.create_app`), so `/healthz`, `/readyz`, the bounded `/infer` queue, and the 422/500/503 behaviour are described in `../common/README.md`.
 
-The model is `decimer-segmentation` 1.6.0 from PyPI (pinned in `pyproject.toml`, hashes in `uv.lock`; a wheel, so nothing is built from source at install time), on TensorFlow 2.15.1 and Python 3.11. CPU only.
+The model is `decimer-segmentation` 1.7.1 from PyPI (pinned in `pyproject.toml`, hashes in `uv.lock`; a wheel, so nothing is built from source at install time), on TensorFlow 2.20 (Keras 3.16, protobuf 6.33; 1.7.1 is the release that supports Keras 3) and Python 3.11. Until 2026-12-11 it ran 1.6.0 on TensorFlow 2.15.1; 1.7.1 keeps the `predict_on_batch` path of the 1.6.0 leak fix (the spy test below still guards it), but the memory figures below were measured on TensorFlow 2.15 and Keras 2 and are not yet re-measured on TensorFlow 2.20. CPU only.
 
 ## Run
 

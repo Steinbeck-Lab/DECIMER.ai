@@ -1,4 +1,4 @@
-# DECIMER Image Classifier model service. Python 3.11, TensorFlow 2.15.1, CPU only.
+# DECIMER Image Classifier model service. Python 3.11, TensorFlow 2.20 (Keras 3), CPU only.
 #
 # The build context is the REPOSITORY ROOT (path dependency on services/common):
 #   docker build -f deploy/cls.Dockerfile -t localhost/decimer-next/cls:local .
@@ -76,7 +76,7 @@ USER 10001:10001
 # Smoke test at build time, as the service user: imports only (the service's production wiring,
 # decimer_cls.app, and TensorFlow), no model load; then nothing in the model directory may be
 # writable for the service user (the files are root-owned, as the package installer wrote them).
-RUN python -c "import decimer_cls.app, decimer_service, tensorflow as tf; print('tensorflow', tf.__version__)" \
+RUN python -c "import decimer_cls.app, decimer_service, decimer_image_classifier, tensorflow as tf, keras; keras.layers.TFSMLayer; print('tensorflow', tf.__version__, 'keras', keras.__version__)" \
     && [ -z "$(find /opt/venv/lib/python3.11/site-packages/decimer_image_classifier/model -writable)" ] \
     && find /tmp -mindepth 1 -delete
 

@@ -17,14 +17,10 @@ the patch adds the headless wheel as one. ocsr needs no build pins: every depend
 
 --- a/services/ocsr/pyproject.toml
 +++ b/services/ocsr/pyproject.toml
-@@ -11,6 +11,7 @@
-     "decimer==2.8.1",
-     "decimer-service",
+@@ -16,2 +16,3 @@
      "numpy==1.26.3",
 +    "opencv-python-headless==4.11.0.86",
      "pillow>=13.0.0",
-     "protobuf==4.25.9",
-     "pystow",
 @@ -48,6 +49,16 @@
      "slow: runs the real DECIMER Image Transformer on the golden crops (CPU, TensorFlow); select with -m slow",
  ]

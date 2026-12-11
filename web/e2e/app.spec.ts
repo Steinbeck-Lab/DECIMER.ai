@@ -7,6 +7,7 @@ import {
   fixturePdf,
   downloadButton,
   horizontalOverflow,
+  menuItem,
   waitForEditor,
   pasteImage,
   pasteText,
@@ -270,7 +271,7 @@ test('Download offers ZIP, SDF and CSV and delivers each', async ({ page }) => {
 
   const read = async (label: RegExp, menu = downloadButton(page)) => {
     await menu.click();
-    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: label }).click()]);
+    const [download] = await Promise.all([page.waitForEvent('download'), (await menuItem(page, label)).click()]);
     const stream = await download.createReadStream();
     const chunks: Buffer[] = [];
     for await (const chunk of stream) chunks.push(chunk as Buffer);
