@@ -134,7 +134,7 @@ Each folder has the files the library reads (`REQUIRED_FILES`, checked by `_requ
 
 ## Dependencies
 
-`decimer==3.0.0` (PyPI; it brings `onnxruntime`, `rdkit`, `pillow`, `pillow-heif`, `pystow`, `numpy`), `numpy`, `pillow`, `pystow`. **`uv.lock` has to be made again once decimer 3.0.0 is on PyPI** (`uv lock` in this folder); the Docker build uses `uv sync --locked`. Dev: RDKit (golden InChIKeys, selftest oracle), httpx, pytest-asyncio.
+`decimer==3.0.0` (PyPI; it brings `onnxruntime`, `rdkit`, `pillow`, `pillow-heif`, `pystow`, `numpy`), `numpy`, `pillow`, `pystow`, locked in `uv.lock` (no TensorFlow, Keras or OpenCV in it); the Docker build uses `uv sync --locked`. Dev: RDKit (golden InChIKeys, selftest oracle), httpx, pytest-asyncio.
 
 ## Tests
 
