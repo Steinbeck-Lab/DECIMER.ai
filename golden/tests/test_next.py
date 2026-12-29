@@ -757,3 +757,14 @@ def test_the_fake_and_the_parser_match_the_apis_openapi_schema() -> None:
     assert set(schemas["JobStatus"]["enum"]) == set(next_stack.STATUSES)
     assert [s["name"] for s in stages(4)] == schemas["StageName"]["enum"]
     assert {s["state"] for s in stages(2)} <= set(schemas["StageState"]["enum"])
+
+
+def test_a_result_without_a_confidence_is_read_as_none() -> None:
+    # DECIMER 3 gives no confidence: the API sends null (or, from an older API, a number).
+    assert (
+        next_stack.parse_result(result_json(0, CAFFEINE) | {"confidence": None}).confidence is None
+    )
+    assert next_stack.parse_result(result_json(0, CAFFEINE)).confidence == 0.9
+    without = result_json(0, CAFFEINE)
+    del without["confidence"]
+    assert next_stack.parse_result(without).confidence is None

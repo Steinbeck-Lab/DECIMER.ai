@@ -3,6 +3,7 @@ import { useDropzone } from 'react-dropzone';
 import { strings } from '../strings';
 import { ACCEPT } from '../upload/files';
 import { describeProblem } from '../upload/problems';
+import type { RecognitionModel } from '../api/contract';
 import type { Problem } from '../state/model';
 import { IconArrowUp, PillIcon } from '../ui/icons';
 import { InspectionFrame } from '../ui/InspectionFrame';
@@ -26,6 +27,9 @@ function isMacLike(): boolean {
 
 interface Props {
   onFiles: (files: File[]) => void;
+  /** The model the next upload asks for, and how the switch changes it. */
+  model: RecognitionModel;
+  onModel: (model: RecognitionModel) => void;
   problem: Problem | null;
 }
 
@@ -41,7 +45,7 @@ interface Props {
  * drawn in about a second on load by home.css; the facts it prints are also in the sentence the button is
  * described by.
  */
-export function UploadZone({ onFiles, problem }: Props) {
+export function UploadZone({ onFiles, problem, model, onModel }: Props) {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     accept: ACCEPT,
     multiple: true,
@@ -52,6 +56,7 @@ export function UploadZone({ onFiles, problem }: Props) {
   });
   const mac = isMacLike();
   const factsId = useId();
+  const modelHintId = useId();
 
   return (
     <div className="dc-upload">
@@ -91,6 +96,19 @@ export function UploadZone({ onFiles, problem }: Props) {
           {strings.upload.formats} {strings.upload.limits} {strings.upload.privacy}
         </p>
       </div>
+      <label className="dc-model">
+        <input
+          type="checkbox"
+          className="dc-model__box"
+          checked={model === 'v2'}
+          onChange={(event) => onModel(event.currentTarget.checked ? 'v2' : 'v3')}
+          aria-describedby={modelHintId}
+        />
+        <span className="dc-model__label">{strings.upload.model.label}</span>
+        <span id={modelHintId} className="dc-model__hint">
+          {strings.upload.model.hint}
+        </span>
+      </label>
       {problem && <ProblemNotice problem={problem} />}
       <p className="dc-upload__quiet">{strings.upload.quietLine}</p>
     </div>

@@ -269,6 +269,11 @@ export interface components {
             /** Id */
             id: string;
             /**
+             * @description The model that reads the structures: `v3` (DECIMER 3, the default of a new job) or `v2` (DECIMER 2, chosen with the upload's `model` field). A record stored before the field existed was read by DECIMER 2.
+             * @default v2
+             */
+            model: components["schemas"]["RecognitionModel"];
+            /**
              * Pageurls
              * @description URLs of the page images of the upload, in page order: `page-0.png` to `page-<pagesProcessed - 1>.png`, one for each page the job processes, and same-origin like `cropUrl`. An upload of images lists every image; a PDF lists its first `MAX_PDF_PAGES` pages (the pages past the cap are not processed, so they are not listed). The list is the plan, not a check that the files exist: a page the worker could not render (warning `page_render_failed`), or has not rendered yet, answers 404.
              */
@@ -322,6 +327,12 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * RecognitionModel
+         * @description The model that reads the structures of a job, chosen per upload.
+         * @enum {string}
+         */
+        RecognitionModel: "v3" | "v2";
         /** ReportRequest */
         ReportRequest: {
             /**
@@ -347,9 +358,14 @@ export interface components {
             ];
             /**
              * Confidence
-             * @description Recognition confidence.
+             * @description Recognition confidence: the mean token confidence of DECIMER 2. Null for DECIMER 3, which gives none, and when the structure was not recognised.
              */
-            confidence: number;
+            confidence?: number | null;
+            /**
+             * Coordinatesource
+             * @description Where the atom positions of `molfile` and `svg` come from, when DECIMER 3 read them from the image: `image` (every atom where the image has it), `image + generated` (the scaffold from the image, the rest laid out around it) or `generated` (laid out by RDKit inside DECIMER). Null when the server laid the structure out (DECIMER 2, an edited structure, or positions that did not fit the SMILES).
+             */
+            coordinateSource?: ("image" | "image + generated" | "generated") | null;
             /**
              * Cropurl
              * @description URL of the crop image of this result.
@@ -545,6 +561,12 @@ export interface operations {
                 "multipart/form-data": {
                     /** @description One PDF, or one or more PNG, JPEG, WebP or HEIC images. A pasted image is one part. */
                     file: string[];
+                    /**
+                     * @description The model that reads the structures: `v3` (DECIMER 3) or `v2` (DECIMER 2, which also gives a confidence).
+                     * @default v3
+                     * @enum {string}
+                     */
+                    model?: "v3" | "v2";
                 };
             };
         };

@@ -6,6 +6,7 @@ import {
   type ExportRequest,
   type ExportResponse,
   type Job,
+  type RecognitionModel,
   type Result,
   type ValidateResponse,
 } from '../api/contract';
@@ -198,7 +199,7 @@ export class MockApiClient implements ApiClient {
     return (QUEUE_STEPS + RUN_STEPS) * this.stepMs;
   }
 
-  async createJob(files: File[], signal?: AbortSignal): Promise<CreateJobResponse> {
+  async createJob(files: File[], model: RecognitionModel, signal?: AbortSignal): Promise<CreateJobResponse> {
     await delay(this.latencyMs, signal);
     const { refuse, spec } = scenarioFor(files);
     if (refuse) throw refuse;
@@ -208,6 +209,7 @@ export class MockApiClient implements ApiClient {
       spec: {
         pdf: files.some(isPdfName),
         ...spec,
+        model,
         id,
         createdAt: new Date(createdAt).toISOString(),
         expiresAt: new Date(createdAt + 60 * 60 * 1000).toISOString(),

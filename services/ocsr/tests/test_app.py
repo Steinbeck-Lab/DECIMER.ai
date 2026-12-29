@@ -8,7 +8,7 @@ import httpx
 import numpy as np
 import pytest
 import uvicorn
-from helpers import DAIDZEIN, FakePredictor, cut_off, image_bytes
+from helpers import DAIDZEIN, FakePredictor, cut_off, image_bytes, ocsr
 
 from decimer_ocsr import __main__ as entry
 from decimer_ocsr import app as ocsr_app
@@ -32,11 +32,24 @@ def fake() -> FakePredictor:
 
 @pytest.fixture
 async def client(fake: FakePredictor) -> AsyncIterator[httpx.AsyncClient]:
-    app = ocsr_app.build_app(OcsrModel(fake))
+    app = ocsr_app.build_app(ocsr(fake))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
             yield c
+
+
+@pytest.fixture
+async def v2_client(fake: FakePredictor) -> AsyncIterator[httpx.AsyncClient]:
+    """Like `client`, but `fake` answers the v2 requests (send `model=v2`)."""
+    app = ocsr_app.build_app(ocsr(v2=fake))
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
+            yield c
+
+
+V2 = {"model": "v2"}
 
 
 def test_production_limits_are_pinned() -> None:
@@ -67,7 +80,7 @@ def test_build_app_gives_create_app_the_pinned_limits_and_the_ocsr_model(
 
 
 async def test_the_pinned_upload_limit_is_enforced_at_exactly_20_mib(fake: FakePredictor) -> None:
-    app = ocsr_app.build_app(OcsrModel(fake))
+    app = ocsr_app.build_app(ocsr(fake))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -82,19 +95,38 @@ async def test_the_pinned_upload_limit_is_enforced_at_exactly_20_mib(fake: FakeP
 
 async def test_infer_returns_the_documented_shape(client: httpx.AsyncClient) -> None:
     fake_pairs = [("C", np.float32(0.5)), ("O", np.float32(0.25))]
-    app = ocsr_app.build_app(OcsrModel(FakePredictor(("CO", fake_pairs))))
+    fake = FakePredictor(("CO", fake_pairs))
+    app = ocsr_app.build_app(ocsr(fake, v2=fake))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
-            r = await c.post("/infer", files={"image": ("crop.png", CROP, "image/png")})
+            crop = {"image": ("crop.png", CROP, "image/png")}
+            v3 = await c.post("/infer", files=crop)
+            v2 = await c.post("/infer", files=crop, data={"model": "v2"})
+            bad = await c.post("/infer", files=crop, data={"model": "v3-nc"})
 
-    assert r.status_code == 200
-    assert r.json() == {
+    assert v3.status_code == 200
+    assert v3.json() == {
+        "model": "v3",
+        "smiles": "CO",
+        "token_confidence": None,
+        "mean_confidence": None,
+        "incomplete": False,
+        "molblock": None,
+        "coordinate_source": None,
+    }
+    assert v2.status_code == 200
+    assert v2.json() == {
+        "model": "v2",
         "smiles": "CO",
         "token_confidence": [["C", 0.5], ["O", 0.25]],
         "mean_confidence": 0.375,
         "incomplete": False,
+        "molblock": None,
+        "coordinate_source": None,
     }
+    assert bad.status_code == 422
+    assert "unknown model" in bad.text
 
 
 async def test_infer_reads_the_image_it_is_sent(
@@ -163,7 +195,7 @@ async def test_readyz_runs_the_selftest(client: httpx.AsyncClient, fake: FakePre
 
 async def test_readyz_is_503_when_the_selftest_crashes(fake: FakePredictor) -> None:
     fake.error = RuntimeError("weights missing")
-    app = ocsr_app.build_app(OcsrModel(fake))
+    app = ocsr_app.build_app(ocsr(fake))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -172,7 +204,7 @@ async def test_readyz_is_503_when_the_selftest_crashes(fake: FakePredictor) -> N
 
 async def test_readyz_is_503_when_the_model_answers_wrongly() -> None:
     wrong = FakePredictor(("CCO", [("C", 0.99), ("C", 0.99), ("O", 0.99)]))
-    app = ocsr_app.build_app(OcsrModel(wrong))
+    app = ocsr_app.build_app(ocsr(wrong))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -187,7 +219,7 @@ async def test_readyz_answers_promptly_while_a_long_decode_is_in_flight() -> Non
     # went unhealthy.
     gate = threading.Event()
     fake = FakePredictor()
-    app = ocsr_app.build_app(OcsrModel(fake))
+    app = ocsr_app.build_app(ocsr(fake))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -212,7 +244,7 @@ async def test_readyz_answers_promptly_while_a_long_decode_is_in_flight() -> Non
 
 async def test_readyz_does_not_rerun_the_selftest_after_a_token_limit_answer() -> None:
     fake = FakePredictor()
-    app = ocsr_app.build_app(OcsrModel(fake))
+    app = ocsr_app.build_app(ocsr(fake))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -233,7 +265,7 @@ async def test_readyz_does_not_rerun_the_selftest_after_a_token_limit_answer() -
 async def test_readyz_keeps_answering_503_for_a_model_that_reads_wrongly() -> None:
     # Reproduced before the fix: 503, then ready, ready, ready (what a 5 s healthcheck sees).
     wrong = FakePredictor(("CCO", [("C", 0.99), ("C", 0.99), ("O", 0.99)]))
-    app = ocsr_app.build_app(OcsrModel(wrong))
+    app = ocsr_app.build_app(ocsr(wrong))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -251,7 +283,7 @@ async def test_readyz_is_503_for_a_decode_that_has_hung() -> None:
     clock = Clock()
     gate = threading.Event()
     fake = FakePredictor()
-    app = ocsr_app.build_app(OcsrModel(fake, clock=clock))
+    app = ocsr_app.build_app(ocsr(fake, clock=clock))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -279,7 +311,7 @@ async def test_readyz_stays_503_for_a_wrong_model_after_a_successful_infer() -> 
     # The skeleton used to refresh its readiness cache on every 200 /infer, so a model that answers
     # wrongly but completely (wrong weights still decode) went 503, then ready under traffic.
     wrong = FakePredictor(("CCO", [("C", 0.99), ("C", 0.99), ("O", 0.99)]))
-    app = ocsr_app.build_app(OcsrModel(wrong))  # the production wiring, with its LIMITS
+    app = ocsr_app.build_app(ocsr(wrong))  # the production wiring, with its LIMITS
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -299,7 +331,7 @@ async def test_readyz_stays_503_for_a_wrong_model_after_a_successful_infer() -> 
 async def test_readyz_reaches_the_model_after_every_infer_but_a_correct_one_stays_ready(
     fake: FakePredictor,
 ) -> None:
-    app = ocsr_app.build_app(OcsrModel(fake))
+    app = ocsr_app.build_app(ocsr(fake))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -314,7 +346,7 @@ async def test_readyz_reaches_the_model_after_every_infer_but_a_correct_one_stay
 async def test_an_idle_model_is_not_decoding_on_every_probe(fake: FakePredictor) -> None:
     # With the skeleton's cache off, the model has to cache its own pass or a 5 s healthcheck would
     # keep it decoding about half of the time.
-    app = ocsr_app.build_app(OcsrModel(fake))
+    app = ocsr_app.build_app(ocsr(fake))
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://ocsr") as c:
@@ -324,42 +356,55 @@ async def test_an_idle_model_is_not_decoding_on_every_probe(fake: FakePredictor)
 
 
 async def test_a_decode_at_the_token_limit_is_a_200_with_the_cut_off_smiles_flagged_incomplete(
-    client: httpx.AsyncClient, fake: FakePredictor
+    client: httpx.AsyncClient, v2_client: httpx.AsyncClient, fake: FakePredictor
 ) -> None:
     # Like the earlier Laravel version of decimer.ai, the cut-off SMILES is passed on; the answer
     # says so.
-    # The library's pairs lack the last token; it comes back with confidence 0.0 ("not reported").
+    # decimer 3.0 gives a confidence for every token, the last one too.
     fake.answer = cut_off("Cl", head=[("C", 0.5), ("C", 0.25)])
 
-    r = await client.post("/infer", files={"image": ("crop.png", CROP, "image/png")})
+    crop = {"image": ("crop.png", CROP, "image/png")}
+    v3 = await client.post("/infer", files=crop)  # here `fake` is the v3 predictor
+    r = await v2_client.post("/infer", files=crop, data=V2)  # and here the v2 one
 
+    assert v3.status_code == 200
+    assert v3.json()["incomplete"] is True
+    assert v3.json()["smiles"] == "C" * 301 + "Cl"
     assert r.status_code == 200
     body = r.json()
-    assert set(body) == {"smiles", "token_confidence", "mean_confidence", "incomplete"}
+    assert set(body) == {
+        "model",
+        "smiles",
+        "token_confidence",
+        "mean_confidence",
+        "incomplete",
+        "molblock",
+        "coordinate_source",
+    }
     assert body["incomplete"] is True
     assert body["smiles"] == "C" * 301 + "Cl"  # 302 tokens, the last one `Cl`
     assert body["token_confidence"][:2] == [["C", 0.5], ["C", 0.25]]
-    assert body["token_confidence"][-2:] == [["C", 0.9], ["Cl", 0.0]]
+    assert body["token_confidence"][-2:] == [["C", 0.9], ["Cl", 0.9]]
     assert len(body["token_confidence"]) == 302
-    assert body["mean_confidence"] == pytest.approx((0.5 + 0.25 + 299 * 0.9) / 302)
+    assert body["mean_confidence"] == pytest.approx((0.5 + 0.25 + 300 * 0.9) / 302)
 
 
 async def test_a_special_token_in_a_cut_off_answer_is_still_a_422(
-    client: httpx.AsyncClient, fake: FakePredictor
+    v2_client: httpx.AsyncClient, fake: FakePredictor
 ) -> None:
     fake.answer = cut_off("4unk5")  # the dropped last token is the special one
 
-    r = await client.post("/infer", files={"image": ("crop.png", CROP, "image/png")})
+    r = await v2_client.post("/infer", files={"image": ("crop.png", CROP, "image/png")}, data=V2)
 
     assert r.status_code == 422
     assert r.json()["detail"] == "no complete structure: the model wrote a special token (4unk5)"
 
 
 async def test_a_special_token_is_a_422_with_the_stable_prefix(
-    client: httpx.AsyncClient, fake: FakePredictor
+    v2_client: httpx.AsyncClient, fake: FakePredictor
 ) -> None:
     fake.answer = ("C4unk5C", [("C", 0.9), ("4unk5", 0.9), ("C", 0.9)])
-    r = await client.post("/infer", files={"image": ("crop.png", CROP, "image/png")})
+    r = await v2_client.post("/infer", files={"image": ("crop.png", CROP, "image/png")}, data=V2)
     assert r.status_code == 422
     assert r.json()["detail"].startswith("no complete structure")
 

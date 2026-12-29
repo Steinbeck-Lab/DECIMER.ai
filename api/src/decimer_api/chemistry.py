@@ -32,6 +32,18 @@ the SMILES is the one DECIMER wrote, and `valid` stays False (it is RDKit's word
 InChIKey. Whether CDK alone accepted a structure is not a field of `Chemistry`: the caller knows,
 and says so in `Result.valid_by`.
 
+Atom positions from the image. DECIMER 3 reads where the atoms are in the image and the ocsr
+service sends them as a V2000 MOL block (`layout`), its atoms in the order of the atoms of the
+SMILES. `analyse_prediction(smiles, layout)` copies those positions onto its own reading of the
+SMILES, atom by atom, scaled to RDKit's bond length, so that the drawing and the molfile look like
+the picture: every atom where the image had it ("image"), or the scaffold from the image and the
+rest laid out around it ("image + generated"; DECIMER placed those atoms with RDKit already). The
+R-group labels the MOL block carries as atom aliases (`R1`, `R2`) become the `[1*]` attachment
+points described above, and another alias (an abbreviation the model left, such as `NHBoc`) is
+drawn as that text. When the MOL block does not fit the SMILES atom by atom (a fragment was trimmed
+away is fine: its atoms are the first ones; anything else is not), the layout is RDKit's own, as
+without it; `analyse_prediction` says which.
+
 `analyse_molfile` does the same for a molfile that came from the editor (`/validate`, `/export`).
 A text that is not a molfile at all raises `MolfileError`; one that is a molfile but not a valid
 structure (an impossible valence, no atoms) is `valid=False`, like an invalid SMILES. A molfile
@@ -48,10 +60,11 @@ The functions are synchronous and CPU-bound (milliseconds); async callers use `a
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass
 
-from rdkit import Chem, RDLogger
+from rdkit import Chem, Geometry, RDLogger
 from rdkit.Chem import rdDepictor
 from rdkit.Chem.Draw import rdMolDraw2D
 
@@ -68,6 +81,13 @@ DRAWING_SIZE = (300, 300)
 R_GROUP_ATOM = re.compile(r"\[R(\d{0,2})\]")
 
 
+# A dummy atom's alias in the MOL block that is an R group label: `R`, `R1`, `R12`.
+R_GROUP_ALIAS = re.compile(r"R(\d{0,2})")
+
+# RDKit's 2D layouts use this bond length (Å-like units); an image layout is scaled to it.
+RDKIT_BOND_LENGTH = 1.5
+
+
 @dataclass(frozen=True)
 class Chemistry:
     """The derived values of one structure. `smiles` is the input text when `valid` is False."""
@@ -79,8 +99,10 @@ class Chemistry:
     svg: str
 
 
-def _parser_params() -> Chem.SmilesParserParams:
+def _parser_params(*, keep_hs: bool = False) -> Chem.SmilesParserParams:
     params = Chem.SmilesParserParams()
+    # `keep_hs`: explicit `[H]` atoms stay atoms, as in DECIMER 3's MOL block.
+    params.removeHs = not keep_hs  # type: ignore[assignment]
     # RDKit's stubs type these properties as the class itself, not as bool.
     params.allowCXSMILES = False  # type: ignore[assignment]
     params.parseName = False  # type: ignore[assignment]
@@ -94,13 +116,101 @@ def _invalid(smiles: str) -> Chemistry:
 
 def analyse_smiles(smiles: str) -> Chemistry:
     """Parse `smiles` and describe it; see the module docstring."""
+    return analyse_prediction(smiles, None)[0]
+
+
+def analyse_prediction(smiles: str, layout: str | None) -> tuple[Chemistry, bool]:
+    """`analyse_smiles`, with `layout`: a MOL block with the atom positions read from the image
+    (DECIMER 3), used when it fits the SMILES atom by atom. The flag says whether it was used."""
     text = smiles.strip()
     if not text:
-        return _invalid(smiles)
+        return _invalid(smiles), False
     mol = Chem.MolFromSmiles(_rewrite_r_groups(text), _parser_params())
     if mol is None:
-        return _invalid(smiles)
-    return describe(mol)
+        return _invalid(smiles), False
+    if layout:
+        # DECIMER's MOL block keeps explicit [H] atoms, so the atoms are matched on a reading that
+        # keeps them too; RemoveHs then drops them and keeps the positions of the rest.
+        with_hs = Chem.MolFromSmiles(_rewrite_r_groups(text), _parser_params(keep_hs=True))
+        placed = _with_image_layout(with_hs, layout) if with_hs is not None else None
+        if placed is not None:
+            described = describe(Chem.RemoveHs(placed))
+            return described, described.valid
+    return describe(mol), False
+
+
+def _with_image_layout(mol: Chem.Mol, layout: str) -> Chem.Mol | None:
+    """A copy of `mol` with the 2D positions (and R labels) of `layout`, or None when the MOL
+    block cannot be read or does not fit `mol` atom by atom."""
+    try:
+        block = _read_unsanitized(clean_molfile(layout))
+    except MolfileError:
+        log.warning("the image layout is no usable molfile; RDKit lays the structure out")
+        return None
+    n = mol.GetNumAtoms()
+    if block is None or block.GetNumConformers() == 0 or block.GetNumAtoms() < n:
+        return None
+    # The atoms of a trimmed SMILES (its first fragment) are the first atoms of the MOL block:
+    # the same element at every index, and the same bonds between them.
+    if any(
+        mol.GetAtomWithIdx(i).GetAtomicNum() != block.GetAtomWithIdx(i).GetAtomicNum()
+        for i in range(n)
+    ) or {_ends(b) for b in mol.GetBonds()} != {
+        _ends(b) for b in block.GetBonds() if max(_ends(b)) < n
+    }:
+        log.debug("the image layout does not fit the SMILES atom by atom; RDKit lays it out")
+        return None
+    source = block.GetConformer()
+    points = [source.GetAtomPosition(i) for i in range(n)]
+    xs, ys = [p.x for p in points], [p.y for p in points]
+    if not all(math.isfinite(v) for v in (*xs, *ys)):
+        return None
+    lengths = [
+        math.dist((xs[b.GetBeginAtomIdx()], ys[b.GetBeginAtomIdx()]),
+                  (xs[b.GetEndAtomIdx()], ys[b.GetEndAtomIdx()]))
+        for b in mol.GetBonds()
+    ]  # fmt: skip
+    lengths = sorted(length for length in lengths if length > 0)
+    if n > 1 and not lengths:
+        return None  # every atom at one point: nothing to draw from
+    scale = RDKIT_BOND_LENGTH / lengths[len(lengths) // 2] if lengths else 1.0
+    placed = Chem.Mol(mol)
+    conformer = Chem.Conformer(n)
+    for i in range(n):
+        conformer.SetAtomPosition(i, Geometry.Point3D(xs[i] * scale, ys[i] * scale, 0.0))
+    conformer.Set3D(False)
+    placed.RemoveAllConformers()
+    placed.AddConformer(conformer, assignId=True)
+    for i in range(n):
+        atom = placed.GetAtomWithIdx(i)
+        if atom.GetAtomicNum() != 0:
+            continue
+        alias = _alias(block.GetAtomWithIdx(i))
+        if not alias:
+            continue
+        match = R_GROUP_ALIAS.fullmatch(alias)
+        if match:
+            label = int(match.group(1) or 0)
+            if 1 <= label <= 99 and atom.GetIsotope() == 0:
+                atom.SetIsotope(label)  # `[1*]`, as `[R1]` in a SMILES becomes
+        else:
+            atom.SetProp("dummyLabel", alias)
+            atom.SetProp("molFileAlias", alias)
+    return placed
+
+
+def _ends(bond: Chem.Bond) -> tuple[int, int]:
+    begin, end = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
+    return (begin, end) if begin < end else (end, begin)
+
+
+def _alias(atom: Chem.Atom) -> str:
+    for prop in ("molFileAlias", "dummyLabel"):
+        if atom.HasProp(prop):
+            text = str(atom.GetProp(prop)).strip()
+            if text and text != "*":
+                return text
+    return ""
 
 
 def describe(mol: Chem.Mol) -> Chemistry:

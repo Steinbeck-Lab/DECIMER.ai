@@ -124,8 +124,9 @@ from typing import Any
 
 import httpx
 
-from ..chemistry import Chemistry, analyse_smiles, from_cdk
+from ..chemistry import Chemistry, analyse_prediction, from_cdk
 from ..models import (
+    CoordinateSource,
     Job,
     JobStatus,
     JobWarning,
@@ -242,9 +243,11 @@ class Crop:
 @dataclass(frozen=True)
 class Recognition:
     smiles: str | None  # None: ocsr gave no answer for this crop
-    confidence: float
+    confidence: float | None  # None: DECIMER 3, which gives no confidence
     is_structure: bool | None  # None: cls gave no answer
     incomplete: bool = False  # ocsr stopped at its token limit: the SMILES is cut off
+    molblock: str | None = None  # DECIMER 3: the atom positions read from the image
+    coordinate_source: CoordinateSource | None = None  # where those positions came from
 
 
 @dataclass
@@ -405,6 +408,8 @@ class _Run:
         self.crops: list[Crop] = []  # numbered crops, as they were released: result order
         self.recognitions: dict[int, Recognition] = {}  # by crop index
         self.chemistry: dict[int, Chemistry] = {}
+        # Crops whose molfile and drawing use DECIMER 3's atom positions: where they came from.
+        self.coordinate_source: dict[int, CoordinateSource] = {}
         # One save at a time: the heartbeat and a stage can both want to save, and the record
         # written last must be the one saved last.
         self._saving = asyncio.Lock()
@@ -766,7 +771,9 @@ class _Run:
         async with self._analysis_slots:
             self._stages.start(StageName.CHECK)
             await self._publish()
-            self.chemistry[crop.index] = await self._analyse(recognition)
+            self.chemistry[crop.index], from_image = await self._analyse(recognition)
+            if from_image and recognition.coordinate_source is not None:
+                self.coordinate_source[crop.index] = recognition.coordinate_source
 
     async def _recognise_crop(self, crop: Crop) -> Recognition:
         number = crop.index + 1
@@ -788,12 +795,12 @@ class _Run:
             except (OSError, ValueError) as error:
                 log.warning("job %s: structure %d: %s", self.job.id, number, error)
                 self._not_recognised(number)
-                return Recognition(smiles=None, confidence=0.0, is_structure=None)
+                return Recognition(smiles=None, confidence=None, is_structure=None)
             ocsr, is_structure = await _both(
                 self._ocsr(crop, png, lease), self._classify(crop, png)
             )
         if ocsr is None:
-            return Recognition(smiles=None, confidence=0.0, is_structure=is_structure)
+            return Recognition(smiles=None, confidence=None, is_structure=is_structure)
         if ocsr.incomplete:
             # No SMILES in the log (the line is about the model, not about what it wrote).
             log.info(
@@ -806,6 +813,8 @@ class _Run:
             confidence=ocsr.confidence,
             is_structure=is_structure,
             incomplete=ocsr.incomplete,
+            molblock=ocsr.molblock,
+            coordinate_source=ocsr.coordinate_source,
         )
 
     def _without_extra_fragments(self, number: int, smiles: str) -> str:
@@ -826,7 +835,7 @@ class _Run:
     async def _ocsr(self, crop: Crop, png: bytes, lease: Lease) -> OcsrAnswer | None:
         number = crop.index + 1
         try:
-            return await self.services.recognise(png, lease=lease)
+            return await self.services.recognise(png, model=self.job.model, lease=lease)
         except ServiceUnavailable as error:
             log.warning("job %s: %s", self.job.id, error)
             raise PipelineFailure(SERVICE_UNAVAILABLE) from error
@@ -880,10 +889,11 @@ class _Run:
 
     # --- check ---
 
-    async def _analyse(self, recognition: Recognition) -> Chemistry:
+    async def _analyse(self, recognition: Recognition) -> tuple[Chemistry, bool]:
         if recognition.smiles is None:
-            return Chemistry(smiles="", inchikey="", valid=False, molfile="", svg="")
-        return await asyncio.to_thread(analyse_smiles, recognition.smiles)
+            return Chemistry(smiles="", inchikey="", valid=False, molfile="", svg=""), False
+        # DECIMER 3's atom positions are used when they fit the (possibly trimmed) SMILES.
+        return await asyncio.to_thread(analyse_prediction, recognition.smiles, recognition.molblock)
 
     async def _finish_check(self) -> None:
         """Every crop is recognised and checked: name them, fill in the results, finish."""
@@ -907,6 +917,7 @@ class _Run:
                 valid_by=by,
                 is_structure=self.recognitions[crop.index].is_structure,
                 confidence=self.recognitions[crop.index].confidence,
+                coordinate_source=self.coordinate_source.get(crop.index),
                 incomplete=self.recognitions[crop.index].incomplete,
                 name=name,
                 name_tier=tier,

@@ -13,6 +13,8 @@ type WireResult = components['schemas']['ResultView'];
 export function parseJob(wire: WireJob, resolveUrl: (url: string) => string = (url) => url): Job {
   return {
     ...wire,
+    // A server from before the model choice ran DECIMER 2.
+    model: wire.model ?? 'v2',
     queuePosition: wire.queuePosition ?? null,
     error: wire.error ?? null,
     warnings: wire.warnings ?? [],
@@ -31,6 +33,10 @@ function parseResult(wire: WireResult, resolveUrl: (url: string) => string): Res
     validBy: wire.validBy ?? (wire.valid ? 'rdkit' : null),
     // A server from before the `incomplete` field never says a SMILES was cut off.
     incomplete: wire.incomplete ?? false,
+    // DECIMER 3 gives no confidence.
+    confidence: wire.confidence ?? null,
+    // Positions read from the image (DECIMER 3), or null: the server laid the structure out.
+    coordinateSource: wire.coordinateSource ?? null,
     svg: wire.svg ?? '',
     molfile: wire.molfile ?? '',
     cropUrl: resolveUrl(wire.cropUrl),

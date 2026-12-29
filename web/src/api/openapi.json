@@ -197,6 +197,11 @@
             "title": "Id",
             "type": "string"
           },
+          "model": {
+            "$ref": "#/components/schemas/RecognitionModel",
+            "default": "v2",
+            "description": "The model that reads the structures: `v3` (DECIMER 3, the default of a new job) or `v2` (DECIMER 2, chosen with the upload's `model` field). A record stored before the field existed was read by DECIMER 2."
+          },
           "pageUrls": {
             "description": "URLs of the page images of the upload, in page order: `page-0.png` to `page-<pagesProcessed - 1>.png`, one for each page the job processes, and same-origin like `cropUrl`. An upload of images lists every image; a PDF lists its first `MAX_PDF_PAGES` pages (the pages past the cap are not processed, so they are not listed). The list is the plan, not a check that the files exist: a page the worker could not render (warning `page_render_failed`), or has not rendered yet, answers 404.",
             "items": {
@@ -300,6 +305,15 @@
         "title": "JobWarning",
         "type": "object"
       },
+      "RecognitionModel": {
+        "description": "The model that reads the structures of a job, chosen per upload.",
+        "enum": [
+          "v3",
+          "v2"
+        ],
+        "title": "RecognitionModel",
+        "type": "string"
+      },
       "ReportRequest": {
         "additionalProperties": false,
         "properties": {
@@ -341,11 +355,35 @@
             "type": "array"
           },
           "confidence": {
-            "description": "Recognition confidence.",
-            "maximum": 1.0,
-            "minimum": 0.0,
-            "title": "Confidence",
-            "type": "number"
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Recognition confidence: the mean token confidence of DECIMER 2. Null for DECIMER 3, which gives none, and when the structure was not recognised.",
+            "title": "Confidence"
+          },
+          "coordinateSource": {
+            "anyOf": [
+              {
+                "enum": [
+                  "image",
+                  "image + generated",
+                  "generated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the atom positions of `molfile` and `svg` come from, when DECIMER 3 read them from the image: `image` (every atom where the image has it), `image + generated` (the scaffold from the image, the rest laid out around it) or `generated` (laid out by RDKit inside DECIMER). Null when the server laid the structure out (DECIMER 2, an edited structure, or positions that did not fit the SMILES).",
+            "title": "Coordinatesource"
           },
           "cropUrl": {
             "description": "URL of the crop image of this result.",
@@ -475,7 +513,6 @@
           "inchikey",
           "valid",
           "isStructure",
-          "confidence",
           "cropUrl",
           "number"
         ],
@@ -684,6 +721,15 @@
                     },
                     "minItems": 1,
                     "type": "array"
+                  },
+                  "model": {
+                    "default": "v3",
+                    "description": "The model that reads the structures: `v3` (DECIMER 3) or `v2` (DECIMER 2, which also gives a confidence).",
+                    "enum": [
+                      "v3",
+                      "v2"
+                    ],
+                    "type": "string"
                   }
                 },
                 "required": [

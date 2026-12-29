@@ -351,11 +351,11 @@ services:
     cpus: ${CLS_CPUS:-1.5}
     pids_limit: 256
 
-  # Both DECIMER models are in the image (the printed one that the service uses and the hand-drawn one that it
-  # never loads, 348 MB of disk), but since decimer 2.8.1 only the printed one is in memory.
-  # services/ocsr/README.md: about 3.0 GB resident (2.65 after load and selftest, 3.05 after the
-  # worst-case request), about 0.46 GB for that request, 0.1 GB of request bodies: 3.6 GB at the very worst
-  # PER REPLICA. The limit is 4 GB: 0.4 GB above that worst case. Start-up is about 25 s.
+  # decimer 3.0.0 on ONNX Runtime: DECIMER 3 (the default) and DECIMER 2 (the per-upload choice), both loaded
+  # when the service starts. services/ocsr/README.md "Memory": 1.4 GB after load, 1.7 GB after the selftest,
+  # 2.3 GB at the worst measured request (a 17.4 Mpx image, decoded to the token limit with coordinates),
+  # 0.1 GB of request bodies on top: 2.4 GB at the very worst PER REPLICA. The limit stays 4 GB.
+  # Start-up is a few seconds.
   ocsr:
     <<: *model-service
     image: localhost/decimer-next/ocsr:${DECIMER_TAG:-local}
@@ -363,16 +363,15 @@ services:
     build:
       context: ..
       dockerfile: deploy/ocsr.Dockerfile
-      args:
-        OPENCV_GUI_LIBS: ${OPENCV_GUI_LIBS:-0}
     deploy:
       replicas: ${OCSR_REPLICAS:-3}
     environment:
-      TF_NUM_INTRAOP_THREADS: ${OCSR_TF_INTRAOP_THREADS:-2}
-      TF_NUM_INTEROP_THREADS: ${OCSR_TF_INTEROP_THREADS:-1}
-      OMP_NUM_THREADS: ${OCSR_TF_INTRAOP_THREADS:-2}
-      OPENBLAS_NUM_THREADS: ${OCSR_TF_INTRAOP_THREADS:-2}
-      MKL_NUM_THREADS: ${OCSR_TF_INTRAOP_THREADS:-2}
+      # ONNX Runtime threads per model. OCSR_TF_INTRAOP_THREADS is the setting's name before decimer 3
+      # (an .env that still has it keeps working).
+      DECIMER_NUM_THREADS: &ocsr-threads ${OCSR_THREADS:-${OCSR_TF_INTRAOP_THREADS:-2}}
+      OMP_NUM_THREADS: *ocsr-threads
+      OPENBLAS_NUM_THREADS: *ocsr-threads
+      MKL_NUM_THREADS: *ocsr-threads
     # PER REPLICA. The transformer decodes token by token, so more threads help little: every replica
     # uses about the cap (deploy/README.md, "Replicas, threads and memory"). cpus follows the cap.
     mem_limit: 4g

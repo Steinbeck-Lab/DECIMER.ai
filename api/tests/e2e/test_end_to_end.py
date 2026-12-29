@@ -220,7 +220,8 @@ async def test_a_golden_pdf_and_a_pasted_image_go_through_the_whole_stack(
     assert (only["index"], only["number"], only["pageIndex"]) == (0, 1, 0)
     assert only["bbox"] == list(bbox_for(0, 0))
     assert (only["smiles"], only["valid"], only["validBy"]) == (smiles_for(0, 0), True, "rdkit")
-    assert only["isStructure"] is True and only["confidence"] == 0.9
+    # DECIMER 3 (the default) gives no confidence.
+    assert only["isStructure"] is True and only["confidence"] is None
     assert only["name"] == "name of structure 1"  # chem names by SMILES, and this is structure 1's
     assert only["svg"].startswith("<svg") and "V2000" in only["molfile"]
     assert only["cropUrl"] == f"/api/jobs/{pasted['id']}/media/crop-0.png"

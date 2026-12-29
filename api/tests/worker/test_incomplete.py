@@ -76,7 +76,7 @@ async def test_an_incomplete_prediction_is_kept_and_flagged(make_rig: RigFactory
     assert (kept.incomplete, kept.smiles) == (False, "CCO")
     assert cut_off.incomplete is True
     assert cut_off.smiles == CHAIN  # the text ocsr sent, not an empty result
-    assert cut_off.confidence == pytest.approx(0.8)
+    assert cut_off.confidence is None  # DECIMER 3, the default, gives no confidence
 
 
 async def test_the_flag_is_false_when_ocsr_does_not_send_it(make_rig: RigFactory) -> None:

@@ -23,33 +23,32 @@
 d4153f669cb35242739d0b901f5b9083d31acd5fcdb8d2c46d2a3589f9d1ed5a  cls/model/variables/variables.data-00000-of-00001
 bc74ce41019f517f4f766868d6b037566dbdf9da307af2414eb28ec7263680d6  cls/model/variables/variables.index
 #
-# --- ocsr: DECIMER Image Transformer (decimer 2.8.1) -------------------------------------------
-# Root in the image: $PYSTOW_HOME (/models). decimer 2.8.1 loads only DECIMER_model, when the service
-# starts, and downloads it if it is missing (the service has no network and checks for it first). The
-# hand-drawn model is never loaded or used by the service. Since 2.8.1 that costs 348 MB of disk and no
-# memory or start-up time (decimer 2.8.0 loaded both models on import: 1.9 GB and 26 s more). The
-# image carries it anyway, to keep a hand-drawn option possible later. To drop it: delete its four lines below, its download in fetch.sh and its readable-check in
-# ocsr.Dockerfile.
-# No .model_url marker files on purpose (the strict check refuses them): without them decimer never
-# re-downloads.
-# Sources: Zenodo record 8300489 (models.zip, DECIMER_model/) and record 10781330
-# (DECIMER_HandDrawn_model.zip). Evidence: the zips' MD5s equal the ones
-# Zenodo publishes (de78c966b0d63b290cd3f70bb81a91e7 and 1fece9813549417440f7c45d0c51603a); their
-# SHA-256s equal the ones in services/ocsr/README.md (fetch.sh checks them too):
-#   models.zip                    8ebc7db18fffac7e71a2cf8487708053620d124846bc9502eddac1283b431d2b
-#   DECIMER_HandDrawn_model.zip   91c70fee79b7d64c09d433ff82e2216d16070e4d098b83da2c13d34c52439fde
-# and the extracted files equal (a) services/ocsr/README.md "Weights", (b) the files decimer 2.8.0
-# downloaded into ~/.data/DECIMER-V2 for the ocsr service and (c) for DECIMER_model, the weights of the
-# earlier Laravel version of decimer.ai.
-e9b21b8f7e5bee625ee3d5dfc1cca40c7d6f9791c54dc5901441cee0a8f3e520  ocsr/DECIMER-V2/DECIMER_model/assets/max_length.pkl
-c1d579f958146bb1a948320dad92f0eecf4a51001ec9dec1f48767c7b681b43c  ocsr/DECIMER-V2/DECIMER_model/assets/tokenizer_SMILES.pkl
-d1a6e61de631e09cb347ddb47d4519732e2d000365b4f2318e5e8a1d403f9055  ocsr/DECIMER-V2/DECIMER_model/saved_model.pb
-fa16b7e712c18af64a5930240a75ca34c8dec163f5407376b9a5300ebbda38eb  ocsr/DECIMER-V2/DECIMER_model/variables/variables.data-00000-of-00001
-1793a178fe88af3f49bb2683f84560d5bfb79c871402fdc93b08c741051dfede  ocsr/DECIMER-V2/DECIMER_model/variables/variables.index
-c1d579f958146bb1a948320dad92f0eecf4a51001ec9dec1f48767c7b681b43c  ocsr/DECIMER-V2/DECIMER_HandDrawn_model/assets/tokenizer_pubchem.pkl
-d3b124e3ad4b0ed57ff834e2c8cb8b2e3d4aee4b0546b138634d26e58979e6e5  ocsr/DECIMER-V2/DECIMER_HandDrawn_model/saved_model.pb
-7c2c678eea80be1ce42bca1029f63ca3322cc6f9649ef70da21e5c37ad18a376  ocsr/DECIMER-V2/DECIMER_HandDrawn_model/variables/variables.data-00000-of-00001
-98938e8df526dcd638e6c71c3d73aa48cd36d0ebbcee8128f8c0f3f0d6aa786e  ocsr/DECIMER-V2/DECIMER_HandDrawn_model/variables/variables.index
+# --- ocsr: DECIMER 3 and DECIMER 2 (decimer 3.0.0, ONNX Runtime) --------------------------------
+# Root in the image: $DECIMER_MODEL_DIR (/models). The service loads both folders when it starts: DECIMER 3
+# (decimer_v3_onnx, the default model, MIT) and the DECIMER 2 printed-structure model
+# (decimer_v2_printed_onnx, the per-upload "DECIMER 2" choice, CC BY 4.0). With DECIMER_MODEL_DIR set the
+# library uses the folders as they are and never downloads; a missing file is an error. No hand-drawn
+# and no non-commercial (v3-nc) model is in the image. Each folder carries the LICENSE and README.md of
+# its zip.
+# Source: Zenodo record 25454666 (DOI 10.5281/zenodo.25454666), decimer_v3_onnx.zip and
+# decimer_v2_printed_onnx.zip. Evidence: the zips' MD5s equal the ones Zenodo publishes
+# (d2e27458eb4aaf64b64897e7e6c7ec87 and 88f0ec0cd99ce4dcd739727470c7cc43); their SHA-256s equal the
+# ones in DECIMER/decimer.py of decimer 3.0.0 (fetch.sh checks both):
+#   decimer_v3_onnx.zip           a2f41d2c36d32ac319f400c92f7e4e4a13bf8293cd80f5f061acd68fd3d0a33f
+#   decimer_v2_printed_onnx.zip   870869f82790fd94cb7d5949814042519092e76f8769d171736c3172b589c6c4
+9ba9550ad48438d0836ddab3da480b3b69ffa0aac7b7878b5a0039e7ab429411  ocsr/decimer_v2_printed_onnx/LICENSE
+f363c4ae83998538f8f90283f858763760717833c6cfe5ac95656323a3a6d272  ocsr/decimer_v2_printed_onnx/README.md
+bff6235063466bb9a8a0bbc303ee410aff649f3d9b6f8dad8b684645cdf9a57c  ocsr/decimer_v2_printed_onnx/decoder_init.onnx
+29eb0f6fd74cb71767de040627c8224a5feb2dbccd1e2b6bf45ef13975634df8  ocsr/decimer_v2_printed_onnx/decoder_step.onnx
+2b53c4ddaf494345bf993c1aaeaef2bcd5d5a4b36e079c10e2dba95dd1825612  ocsr/decimer_v2_printed_onnx/encoder.onnx
+a9f0ff217086c30e378b6964661ec137f21dee03cea516584e11186a2cdbc8fe  ocsr/decimer_v2_printed_onnx/tokenizer.json
+ea3d0d6f9eabd5f8e50abb5031db6257a85ada7b2874fea2dcb4348fc91add81  ocsr/decimer_v3_onnx/LICENSE
+f12e071ec02fcb9554ea8934bf58d6d1e4251d59d76344cc8db5d813d91263ff  ocsr/decimer_v3_onnx/README.md
+093270c73a17a3345071b80cf28f22093e75b919e6ec31b6cf14ec7ba3f7f7ba  ocsr/decimer_v3_onnx/decimer3.json
+0241785b7dedea884d4884b103fc00d8ad94a2d704d543f2169e87222618fb20  ocsr/decimer_v3_onnx/encoder.onnx
+73cd4651378a83ce223c49e5b4b2e3b5e8bbd7fc618e292fcfe9688c319bd34c  ocsr/decimer_v3_onnx/encoder.onnx.data
+f4878a0aa909064c06dbcc471990bcc36bcec3e04e5bb9db7fb2487d243c35fc  ocsr/decimer_v3_onnx/step.onnx
+ba264f9f083ec5017a71283e1f3c7d0d1b02a3c77cea1650233bdc619852fd34  ocsr/decimer_v3_onnx/step.onnx.data
 #
 # --- chem: Orthonym's two jars, and CDK 2.8 --------------------------------------------------
 # Root in the image: $CHEM_JARS_DIR (/opt/orthonym/jars). The service checks all three against these

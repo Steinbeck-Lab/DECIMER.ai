@@ -15,6 +15,7 @@ const results = fixtureResults(8);
 
 const doneJob = (id: string): Job => ({
   id,
+  model: 'v3',
   status: 'done',
   stages: STAGE_ORDER.map((name) => ({ name, state: 'done' })),
   pages: 1,

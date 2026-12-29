@@ -13,7 +13,15 @@ import httpx
 import pytest
 from PIL import Image
 
-from decimer_api.models import Job, JobStatus, JobWarning, StageName, StageState, new_job_id
+from decimer_api.models import (
+    Job,
+    JobStatus,
+    JobWarning,
+    RecognitionModel,
+    StageName,
+    StageState,
+    new_job_id,
+)
 from decimer_api.settings import Settings
 from decimer_api.store import Admission, JobStore
 from decimer_api.worker.pipeline import Deps, run_pipeline
@@ -78,6 +86,7 @@ class Rig:
         warnings: list[JobWarning] | None,
         truncated: bool,
         ip: str,
+        model: RecognitionModel = RecognitionModel.V3,
     ) -> Job:
         job = Job.create(
             job_id=new_job_id(),
@@ -87,6 +96,7 @@ class Rig:
             now=self.clock(),
             warnings=warnings,
             truncated=truncated,
+            model=model,
         )
         (self._folder(job.id) / "input").mkdir(parents=True)
         assert await self.store.admit(job) is Admission.OK
@@ -101,8 +111,9 @@ class Rig:
         warnings: list[JobWarning] | None = None,
         truncated: bool = False,
         ip: str = IP,
+        model: RecognitionModel = RecognitionModel.V3,
     ) -> Job:
-        job = await self._admit(total_pages or pages, pages, warnings, truncated, ip)
+        job = await self._admit(total_pages or pages, pages, warnings, truncated, ip, model)
         pdf = data if data is not None else make_pdf(pages, page_size=SMALL_PAGE)
         (self._folder(job.id) / "input" / "document.pdf").write_bytes(pdf)
         return job

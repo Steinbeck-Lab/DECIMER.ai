@@ -5,7 +5,7 @@ import { useAppState, useController } from '../state/react';
 import { UploadZone } from './UploadZone';
 
 export function EmptyView() {
-  const { problem } = useAppState();
+  const { problem, model } = useAppState();
   const controller = useController();
   // Decided once per visit of this screen. The animation has the tagline in it, so the text is kept for
   // assistive technology only while it plays.
@@ -18,7 +18,16 @@ export function EmptyView() {
         </h1>
         <p className={intro ? 'dc-sr' : 'dc-tagline'}>{strings.tagline}</p>
       </div>
-      <UploadZone onFiles={(files) => void controller.submit(files)} problem={problem} />
+      <p className="dc-release">
+        <span className="dc-release__tag">{strings.release.tag}</span>
+        <span className="dc-release__text">{strings.release.text}</span>
+      </p>
+      <UploadZone
+        onFiles={(files) => void controller.submit(files)}
+        problem={problem}
+        model={model}
+        onModel={(choice) => controller.chooseModel(choice)}
+      />
     </main>
   );
 }

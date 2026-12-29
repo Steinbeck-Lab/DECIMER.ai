@@ -1,17 +1,18 @@
 #!/bin/sh
-# Applies deploy/patches/{seg,ocsr,cls,chem}-pyproject.patch to services/*/pyproject.toml and refreshes
+# Applies deploy/patches/{seg,cls,chem}-pyproject.patch to services/*/pyproject.toml and refreshes
 # their uv.lock (network: PyPI and GitHub). Run from anywhere inside the repository; it changes the
 # working tree only (no commit). Safe to run twice: a service that already has the change is skipped.
 # Review `git diff services/*/uv.lock` before committing: only the opencv packages and a [manifest]
 # table (excludes, overrides, build-constraints) should differ.
 #
-# What the patches do and why: see the header of each .patch (opencv-python-headless for seg and ocsr,
-# pinned build backends for seg, cls and chem). Run this before building the images. It also checks
+# What the patches do and why: see the header of each .patch (opencv-python-headless for seg,
+# pinned build backends for seg, cls and chem). Run this before building the images. (ocsr needs no patch since
+# decimer 3.0: it has no OpenCV.) It also checks
 # that no service's runtime set (`uv export --no-dev`) contains PyMuPDF (AGPL).
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 
-for service in seg ocsr cls chem; do
+for service in seg cls chem; do
     patch=deploy/patches/$service-pyproject.patch
     if git apply --check --reverse "$patch" > /dev/null 2>&1; then
         echo "$service: already applied"
@@ -37,7 +38,7 @@ for service in seg ocsr cls chem; do
     fi
     echo "$service: PyMuPDF is not in the runtime set"
     case $service in
-        seg | ocsr)
+        seg)
             if printf '%s\n' "$runtime" | grep -q '^opencv-python-headless=='; then
                 echo "$service: opencv-python-headless is in the runtime set"
             else

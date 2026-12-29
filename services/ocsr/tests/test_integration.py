@@ -1,13 +1,14 @@
-"""The real DECIMER Image Transformer on real crops. Slow (TensorFlow, CPU): `pytest -m slow`.
+"""The real models (decimer 3.0, ONNX Runtime) on real crops. Slow: `pytest -m slow`.
 
+Both models a request can ask for: v3 (DECIMER 3, the default) and v2 (DECIMER 2, `model=v2`).
 The crops of the golden-set paper give the labelled InChIKeys. The crops are the ones of the
 committed run of the earlier Laravel version of decimer.ai ("legacy" below),
 `golden/runs/legacy-20261022-140954` (rows 0-19 are the ones legacy processed, because it caps a
 job at 20 structures); `labels.csv` points at them through `legacy_segment`. Legacy's output is NOT
 the reference (its model code is from 2023); it is only reported beside ours.
 
-Tip on a shared machine: `TF_NUM_INTRAOP_THREADS=2 TF_NUM_INTEROP_THREADS=1 nice pytest -m slow`.
-Run with `-s` to see the comparison table.
+Needs the two model folders in DECIMER_MODEL_DIR (or $PYSTOW_HOME/DECIMER-V3). Tip on a shared
+machine: `DECIMER_NUM_THREADS=2 nice pytest -m slow`. Run with `-s` to see the comparison tables.
 """
 
 import io
@@ -37,27 +38,39 @@ module_loop = pytest.mark.asyncio(loop_scope="module")
 
 CROPS = crops()
 LABELS = labels_on_the_first_crops()
-# Crop indices whose label the model reads right: 13 of 19, the same as legacy (pinned after a
-# human review of the golden set). Like any expected value of the golden set, a change here needs a
-# written reason.
-READ_RIGHT = {0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18}
-# Crop indices whose decode stops at the token limit: the figure with correlation arrows. Such a
-# crop is answered with the cut-off SMILES and `incomplete: true`; it used to be a 422.
-INCOMPLETE = {15}
+MODELS = model_module.MODELS
+# Crop indices whose label each model reads right (pinned after a human review of the golden set;
+# like any expected value of the golden set, a change here needs a written reason).
+#  - v2: 13 of 19, the same as legacy and as decimer 2.8.1 on TensorFlow (the ONNX model gives the
+#    same SMILES).
+#  - v3: 17 of 19 (16 of the 17 checked labels), measured 2026-12-29 with decimer 3.0.0. It reads
+#    crops 1, 2, 14, 15 and 19, which v2 misses, and misses crop 0 (it writes [C@@H] for [C@H] at
+#    the ring carbon next to the tert-prenyl group) and crop 12 (a Figure 3 drawing, unchecked).
+READ_RIGHT = {
+    "v3": {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 19},
+    "v2": {0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18},
+}
+# Crop indices whose decode stops at the token limit: for v2, the figure with correlation arrows
+# (crop 15). Such a crop is answered with the cut-off SMILES and `incomplete: true`. v3 reads it to
+# the end (and right).
+INCOMPLETE: dict[str, set[int]] = {"v3": set(), "v2": {15}}
 
 
 @pytest.fixture(scope="module", autouse=True)
 def weights_are_on_disk() -> None:
-    """Fail with the path instead of silently downloading 300 MB into someone's home directory."""
+    """Fail with the path instead of silently downloading 1 GB into someone's home directory."""
     path = weights_dir()
-    if (
-        os.environ.get("OCSR_ALLOW_WEIGHT_DOWNLOAD") != "1"
-        and not (path / "DECIMER_model" / "saved_model.pb").is_file()
-    ):
+    missing = [
+        f"{d}/{name}"
+        for d, names in model_module.REQUIRED_FILES.items()
+        for name in names
+        if not (path / d / name).is_file()
+    ]
+    if os.environ.get("OCSR_ALLOW_WEIGHT_DOWNLOAD") != "1" and missing:
         pytest.fail(
-            f"DECIMER weights are missing: expected DECIMER_model/ in {path} (the directory "
-            "comes from PYSTOW_HOME), or set OCSR_ALLOW_WEIGHT_DOWNLOAD=1 to let DECIMER "
-            "download it.",
+            f"DECIMER weights are missing in {path}: {', '.join(missing)} (the directory is "
+            "DECIMER_MODEL_DIR, or PYSTOW_HOME/DECIMER-V3 without it), or set "
+            "OCSR_ALLOW_WEIGHT_DOWNLOAD=1 to let DECIMER download them.",
             pytrace=False,
         )
 
@@ -96,15 +109,19 @@ class Read:
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
-async def reads(client: httpx.AsyncClient) -> list[Read]:
-    """Every legacy crop through the real service, once."""
-    out = []
-    for crop in CROPS:
-        start = time.perf_counter()
-        r = await client.post(
-            "/infer", files={"image": (crop.path.name, crop.path.read_bytes(), "image/png")}
-        )
-        out.append(Read(crop, r.status_code, r.json(), time.perf_counter() - start))
+async def all_reads(client: httpx.AsyncClient) -> dict[str, list[Read]]:
+    """Every legacy crop through the real service, once per model."""
+    out: dict[str, list[Read]] = {}
+    for model in MODELS:
+        out[model] = []
+        for crop in CROPS:
+            start = time.perf_counter()
+            r = await client.post(
+                "/infer",
+                files={"image": (crop.path.name, crop.path.read_bytes(), "image/png")},
+                data={"model": model},
+            )
+            out[model].append(Read(crop, r.status_code, r.json(), time.perf_counter() - start))
     return out
 
 
@@ -131,7 +148,9 @@ def table(reads: list[Read]) -> str:
                 shown,
                 verdict(label, read.crop.legacy_inchikey),
                 verdict(label, read.inchikey),
-                f"{read.body['mean_confidence']:.3f}" if ok else "-",
+                f"{read.body['mean_confidence']:.3f}"
+                if ok and read.body["mean_confidence"] is not None
+                else "-",
                 f"{read.seconds:.1f}",
                 (read.smiles[:60] + (" [incomplete]" if read.body["incomplete"] else ""))
                 if ok
@@ -158,39 +177,56 @@ def test_real_model_passes_its_own_selftest(model: OcsrModel) -> None:
     model.selftest()
 
 
+@pytest.mark.parametrize("which", MODELS)
 def test_the_crops_read_right_are_exactly_the_pinned_ones(
-    reads: list[Read], capsys: pytest.CaptureFixture[str]
+    all_reads: dict[str, list[Read]], which: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Pinned: any change in which labels the model reads right fails."""
+    """Pinned: any change in which labels a model reads right fails."""
+    reads = all_reads[which]
     with capsys.disabled():
-        print("\n" + table(reads))
+        print(f"\n{which}\n" + table(reads))
     right = {i for i, label in LABELS.items() if reads[i].inchikey == label.inchikey}
-    assert sorted(right) == sorted(READ_RIGHT)
+    assert sorted(right) == sorted(READ_RIGHT[which])
 
 
-def test_every_crop_is_answered_and_only_the_token_limit_crop_is_flagged_incomplete(
-    reads: list[Read],
+def test_v3_reads_more_labels_right_than_v2() -> None:
+    # Why v3 is the default (on this small set): pinned so that a regression is noticed.
+    assert len(READ_RIGHT["v3"]) > len(READ_RIGHT["v2"])
+
+
+@pytest.mark.parametrize("which", MODELS)
+def test_every_crop_is_answered_and_only_the_token_limit_crops_are_flagged_incomplete(
+    all_reads: dict[str, list[Read]], which: str
 ) -> None:
-    # Crop 15 is a figure with correlation arrows: the model never writes an end token for it. It
-    # used to be refused (422 "no complete structure"); it is now a 200 with the cut-off SMILES,
-    # flagged.
+    reads = all_reads[which]
     for read in reads:
         assert read.status == 200, (read.crop.path.name, read.status, read.body)
+        assert read.body["model"] == which
     flagged = {read.crop.index for read in reads if read.body["incomplete"]}
-    assert flagged == INCOMPLETE
+    assert flagged == INCOMPLETE[which]
     for read in reads:
-        if read.crop.index in INCOMPLETE:
+        if read.crop.index in INCOMPLETE[which]:
             assert read.smiles
             pairs = read.body["token_confidence"]
             assert "".join(t for t, _ in pairs) == read.smiles
-            assert len(pairs) == model_module.TOKEN_LIMIT  # all of them, the last at 0.0
-            assert pairs[-1][1] == 0.0
+            # One confidence per token, the last one too (decimer 2.8.1 dropped it).
+            assert len(pairs) == model_module.TOKEN_LIMITS[which]
     assert len(predictions(reads)) == len(CROPS)
 
 
-def test_every_token_has_a_confidence_in_zero_to_one(reads: list[Read]) -> None:
-    for read in predictions(reads):
-        assert set(read.body) == {"smiles", "token_confidence", "mean_confidence", "incomplete"}
+def test_v2_gives_every_token_a_confidence_in_zero_to_one(
+    all_reads: dict[str, list[Read]],
+) -> None:
+    for read in predictions(all_reads["v2"]):
+        assert set(read.body) == {
+            "model",
+            "smiles",
+            "token_confidence",
+            "mean_confidence",
+            "incomplete",
+            "molblock",
+            "coordinate_source",
+        }
         assert isinstance(read.body["incomplete"], bool)
         pairs = read.body["token_confidence"]
         assert pairs, read.crop.path.name
@@ -205,68 +241,110 @@ def test_every_token_has_a_confidence_in_zero_to_one(reads: list[Read]) -> None:
         assert 0.0 < read.body["mean_confidence"] <= 1.0
 
 
-def test_the_confidence_is_not_a_constant(reads: list[Read]) -> None:
-    means = [r.body["mean_confidence"] for r in predictions(reads)]
+def test_v2_confidence_is_not_a_constant(all_reads: dict[str, list[Read]]) -> None:
+    means = [r.body["mean_confidence"] for r in predictions(all_reads["v2"])]
     assert max(means) - min(means) > 0.05
 
 
+def test_v3_gives_no_confidence(all_reads: dict[str, list[Read]]) -> None:
+    for read in predictions(all_reads["v3"]):
+        assert read.body["token_confidence"] is None
+        assert read.body["mean_confidence"] is None
+
+
+def test_v3_gives_coordinates_in_the_atom_order_of_the_smiles(
+    all_reads: dict[str, list[Read]],
+) -> None:
+    # The worker copies the positions onto its own reading of the SMILES atom by atom, so the
+    # order must be the same. Measured 2026-12-29: 15 crops "image", 5 "image + generated".
+    from rdkit import Chem
+
+    sources = []
+    for read in predictions(all_reads["v3"]):
+        mol = Chem.MolFromSmiles(read.smiles)
+        block = Chem.MolFromMolBlock(read.body["molblock"], sanitize=False, removeHs=False)
+        assert mol is not None and block is not None, read.crop.path.name
+        assert [a.GetAtomicNum() for a in mol.GetAtoms()] == [
+            a.GetAtomicNum() for a in block.GetAtoms()
+        ], read.crop.path.name
+        sources.append(read.body["coordinate_source"])
+    assert set(sources) <= model_module.COORDINATE_SOURCES
+    assert sources.count("image") >= 10
+
+
+def test_v2_gives_no_coordinates(all_reads: dict[str, list[Read]]) -> None:
+    for read in predictions(all_reads["v2"]):
+        assert read.body["molblock"] is None
+        assert read.body["coordinate_source"] is None
+
+
 @pytest.mark.usefixtures("client")  # the library is imported (and the models loaded) by now
-def test_the_installed_library_still_uses_the_url_and_files_we_check() -> None:
-    from DECIMER import decimer
+def test_the_installed_library_still_uses_the_folders_files_and_zips_we_check() -> None:
+    from DECIMER import decimer, runtime
 
-    assert {"DECIMER_model": decimer.model_urls["DECIMER"]} == model_module.MODEL_URLS
-    assert Path(str(decimer.default_path)) == weights_dir()
-
-
-@pytest.mark.usefixtures("client")
-def test_the_multi_character_tokens_are_the_librarys_and_every_other_token_is_one_character() -> (
-    None
-):
-    # `_result` accepts the token the library drops at the limit if it is one character or one of
-    # these; the tokenizer decides what a token is.
-    from DECIMER import decimer
-
-    special = {"<end>", "<pad>", "<start>", "<unk>"}
-    vocabulary = set(decimer.tokenizer.word_index)
-    assert len(vocabulary) == 156
-    assert {t for t in vocabulary if len(t) > 1} - special == model_module.MULTI_CHAR_TOKENS
+    specs = {
+        "decimer_v3_onnx": decimer.V3_MODEL_SPEC,
+        "decimer_v2_printed_onnx": (decimer.V2_MODEL_SPECS["DECIMER"]),
+    }
+    for folder, spec in specs.items():
+        assert spec.folder == folder
+        assert tuple(spec.files) == model_module.REQUIRED_FILES[folder]
+        assert (spec.url, spec.sha256) == model_module.MODEL_SOURCES[folder]
+    assert runtime._MARKER == model_module.MARKER
+    if not os.environ.get("DECIMER_MODEL_DIR"):
+        assert Path(str(runtime.model_dir(decimer.V3_MODEL_SPEC))).parent == weights_dir()
 
 
 @pytest.mark.usefixtures("client")
-def test_start_up_loads_the_printed_model_and_never_the_hand_drawn_one() -> None:
-    # decimer 2.8.1 keeps what it has loaded in its module's globals (the names that 2.8.0 bound
-    # on import). Reading them with `vars` does not trigger the lazy load that `decimer.<name>`
-    # would; and the real request path has run (the `client` fixture ran the lifespan, and other
-    # tests in this module have read crops), so the hand-drawn one staying out shows that nothing
-    # on that path asks for it.
+def test_the_v3_token_limit_is_the_librarys() -> None:
+    from DECIMER import decimer
+
+    assert decimer._lazy("DECIMER_3").max_steps == model_module.TOKEN_LIMITS["v3"]
+
+
+@pytest.mark.usefixtures("client")
+def test_start_up_loads_the_two_models_and_never_a_hand_drawn_or_v3_nc_one() -> None:
+    # decimer 3.0 keeps what it has loaded in its module's globals. Reading them with `vars` does
+    # not trigger the lazy load that `decimer.<name>` would; and the real request path has run (the
+    # `client` fixture ran the lifespan, and other tests in this module have read crops with both
+    # models), so the others staying out shows that nothing on that path asks for them.
     from DECIMER import decimer
 
     loaded = vars(decimer)
-    assert "tokenizer" in loaded
-    assert "DECIMER_V2" in loaded
-    assert "DECIMER_Hand_drawn" not in loaded
+    assert {"DECIMER_3", "tokenizer", "DECIMER_V2"} <= set(loaded)
+    for never in ("DECIMER_3_NC", "DECIMER_Hand_drawn", "DECIMER_3_TORCH", "DECIMER_V2_TF"):
+        assert never not in loaded, never
 
 
 @pytest.mark.usefixtures("client")
 def test_the_array_route_gives_what_the_librarys_own_file_route_gives(model: OcsrModel) -> None:
     # No temporary file is written because predict_SMILES takes an array; this is the check that
-    # doing so changes nothing: same SMILES, same confidence for every token.
+    # doing so changes nothing: same SMILES (both models), same confidence for every token (v2).
+    import warnings
+
     from DECIMER import predict_SMILES
 
     for crop in (CROPS[0], CROPS[10], CROPS[16]):
-        ours = model.infer(crop.path.read_bytes(), {})
-        smiles, pairs = predict_SMILES(str(crop.path), confidence=True)
+        assert model.infer(crop.path.read_bytes(), {})["smiles"] == predict_SMILES(str(crop.path))
+        ours = model.infer(crop.path.read_bytes(), {"model": "v2"})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            smiles, pairs = predict_SMILES(str(crop.path), model="v2", confidence=True)
         assert ours["smiles"] == smiles
         assert ours["token_confidence"] == [[t, float(c)] for t, c in pairs]
 
 
 @pytest.mark.usefixtures("client")
+@pytest.mark.parametrize("which", MODELS)
 @pytest.mark.parametrize("mode", ["RGBA", "L", "P", "1"])
-def test_the_same_crop_in_other_pixel_modes_reads_the_same(model: OcsrModel, mode: str) -> None:
+def test_the_same_crop_in_other_pixel_modes_reads_the_same(
+    model: OcsrModel, mode: str, which: str
+) -> None:
     gray = Image.open(CROPS[10].path).convert("L")
     if mode == "1":
         gray = gray.point(lambda v: 255 if v > 200 else 0)  # type: ignore[operator]
-    expected = model.infer(_png(gray.convert("RGB")), {})["smiles"]
+    params = {"model": which}
+    expected = model.infer(_png(gray.convert("RGB")), params)["smiles"]
 
     if mode == "1":
         converted = gray.convert("1")
@@ -274,7 +352,7 @@ def test_the_same_crop_in_other_pixel_modes_reads_the_same(model: OcsrModel, mod
         converted = gray.convert("RGB").convert("P", palette=Image.Palette.ADAPTIVE)
     else:
         converted = gray.convert(mode)
-    assert model.infer(_png(converted), {})["smiles"] == expected
+    assert model.infer(_png(converted), params)["smiles"] == expected
 
 
 def _png(image: Image.Image) -> bytes:
@@ -284,6 +362,7 @@ def _png(image: Image.Image) -> bytes:
 
 
 @pytest.mark.usefixtures("client")
+@pytest.mark.parametrize("which", MODELS)
 @pytest.mark.parametrize(
     ("name", "make"),
     [
@@ -292,17 +371,42 @@ def _png(image: Image.Image) -> bytes:
         ("thin strip", lambda: Image.new("RGB", (1, 2000), "white")),
     ],
 )
-def test_degenerate_images_are_answered_not_crashed(model: OcsrModel, name: str, make: Any) -> None:
-    # Whatever the model makes of them (each takes the full 302 steps, about 45 s, and ends at the
-    # token limit), a caller gets a prediction (flagged incomplete when it was cut off) or,
-    # for a special token, a 422; never a 500.
+def test_degenerate_images_are_answered_not_crashed(
+    model: OcsrModel, name: str, make: Any, which: str
+) -> None:
+    # Whatever a model makes of them (some take the full token limit and are cut off), a caller
+    # gets a prediction (flagged incomplete when it was cut off) or, for a special token, a 422;
+    # never a 500.
     try:
-        result = model.infer(_png(make()), {})
+        result = model.infer(_png(make()), {"model": which})
     except ValueError as exc:
         assert str(exc).startswith("no complete structure"), name
         return
-    assert set(result) == {"smiles", "token_confidence", "mean_confidence", "incomplete"}, name
-    assert math.isfinite(result["mean_confidence"])
+    assert set(result) == {
+        "model",
+        "smiles",
+        "token_confidence",
+        "mean_confidence",
+        "incomplete",
+        "molblock",
+        "coordinate_source",
+    }, name
+    if which == "v2":
+        assert math.isfinite(result["mean_confidence"])
+    else:
+        assert result["mean_confidence"] is None
+
+
+@pytest.mark.usefixtures("client")
+def test_a_real_v3_decode_to_the_token_limit_is_flagged_incomplete(model: OcsrModel) -> None:
+    # The flag comes from the library's warning text; this is the real library saying it. A noise
+    # image never gets an end token (about 45 s with 2 threads: decoded twice by hybrid rule C).
+    import numpy as np
+
+    noise = (np.random.default_rng(0).random((600, 1600)) > 0.5).astype(np.uint8) * 255
+    result = model.infer(_png(Image.fromarray(noise)), {"model": "v3"})
+    assert result["incomplete"] is True
+    assert result["smiles"]
 
 
 @module_loop

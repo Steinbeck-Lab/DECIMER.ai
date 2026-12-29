@@ -94,6 +94,27 @@ def json_response(payload: object, status: int = 200, **headers: str) -> httpx.R
     return httpx.Response(status, json=payload, headers=headers)
 
 
+def _echo_model(service: str, parts: dict[str, bytes], response: httpx.Response) -> httpx.Response:
+    """ocsr answers with the model it was asked for (the worker checks it), in that model's shape.
+    A fake answer that does not say which model it is gets the asked one added, and for DECIMER 3
+    its confidence taken away (DECIMER 3 has none); one that does (a test of a wrong answer, or of
+    a whole DECIMER 3 answer) is kept as it is."""
+    if service != "ocsr" or response.status_code != 200:
+        return response
+    try:
+        body = json_module.loads(response.content)
+    except (ValueError, httpx.ResponseNotRead):  # not JSON, or a streamed answer
+        return response
+    if not isinstance(body, dict) or "model" in body:
+        return response
+    body["model"] = parts.get("model", b"v2").decode()
+    if body["model"] == "v3":
+        for key in ("mean_confidence", "token_confidence"):
+            if key in body:  # a body without them stays as malformed as it was
+                body[key] = None
+    return httpx.Response(200, json=body, headers=dict(response.headers))
+
+
 @dataclass
 class FakeBackend:
     """Set `layout` (page index -> number of segments), then pass `transport` to httpx.
@@ -185,8 +206,8 @@ class FakeBackend:
                 await asyncio.sleep(pause)
             hook = self.hooks.get(service)
             if hook is not None and (response := hook(request, parts)) is not None:
-                return response
-            return self.answer(service, request, parts)
+                return _echo_model(service, parts, response)
+            return _echo_model(service, parts, self.answer(service, request, parts))
         finally:
             self.active[service] -= 1
             self.host_active[host] -= 1

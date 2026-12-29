@@ -56,7 +56,7 @@ test('a job the server reports as failed offers only "Start over": trying the sa
   mountFailed({
     type: 'jobUpdated',
     job: {
-      id: 'job-1', status: 'failed', queuePosition: null, stages: [], pages: 0, pagesProcessed: 0, pageUrls: [], truncated: false,
+      id: 'job-1', model: 'v3', status: 'failed', queuePosition: null, stages: [], pages: 0, pagesProcessed: 0, pageUrls: [], truncated: false,
       structuresFound: 0, structuresDropped: 0, results: [], warnings: [], error: 'boom',
       createdAt: '2026-10-22T12:00:00.000Z', expiresAt: '2026-10-22T13:00:00.000Z',
     },
