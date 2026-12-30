@@ -6,7 +6,7 @@ import type { Status } from '../state/model';
 import { useAppState, useController, useResultViews } from '../state/react';
 import { pageNumber, stepList, type ResultView } from '../state/selectors';
 import { CropImage } from '../ui/CropImage';
-import { IconCheck, IconChevronLeft, IconChevronRight, IconFlag, IconX, PillIcon } from '../ui/icons';
+import { IconCheck, IconChevronLeft, IconChevronRight, IconEnlarge, IconFlag, IconShrink, IconX, PillIcon } from '../ui/icons';
 import { nameHover, staleLabel, statusLabel } from '../ui/format';
 import { KetcherPanel } from './KetcherPanel';
 import { blockKeysWhileBusy } from './busyKeys';
@@ -14,12 +14,15 @@ import { keepShiftTabForFocus } from './focusKeys';
 import { keepKetcherFixed } from './labels';
 import { CopyButton } from './CopyButton';
 import { Links } from './Links';
+import { OriginalViewer } from './OriginalViewer';
+import type { View } from './originalZoom';
 import { StructureCode } from './StructureCode';
 import { useEditorSession } from './useEditorSession';
 
 const noSubscribe = () => () => undefined;
 
 const LEGEND: Status[] = ['unchecked', 'review', 'notsure', 'edited', 'checked'];
+const ORIGINAL_VIEWER = 'dc-original-viewer';
 
 function focusTile(index: number | null): void {
   const tile = index === null ? null : document.querySelector<HTMLElement>(`[data-result-tile="${index}"]`);
@@ -142,12 +145,31 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
   // Unless the user chose the canvas themselves, focus goes back to where they were in the panel.
   const chromeFocus = useRef<HTMLElement | null>(null);
   const canvasChosen = useRef(false);
+  // The result whose original is enlarged in the canvas's place (OriginalViewer), and the crop that failed to load
+  // (nothing to enlarge). Each result opens on its structure: another selection puts the canvas back.
+  const [originalFor, setOriginalFor] = useState<number | null>(null);
+  const [missingCrop, setMissingCrop] = useState<string | null>(null);
+  const originalToggle = useRef<HTMLButtonElement>(null);
+  // Where each result's original was left, for the job it belongs to (a new job reuses result indexes): a flip back to
+  // the original keeps its zoom.
+  const [keptViews, setKeptViews] = useState<{ job: string | null; views: Record<number, View> }>({ job: null, views: {} });
 
   const selectedIndex = state.selected;
   const view = selectedIndex === null ? undefined : views.find((v) => v.index === selectedIndex);
   const open = visible && view !== undefined;
   const failedToLoad = view !== undefined && loadFailed === view.index;
   const trapRef = useFocusTrap(open);
+  if (originalFor !== null && originalFor !== selectedIndex) setOriginalFor(null);
+  const cropMissing = view !== undefined && missingCrop === view.result.cropUrl;
+  const showOriginal = open && view !== undefined && originalFor === view.index && !cropMissing;
+  const keptView = (index: number) => (keptViews.job === state.jobId ? keptViews.views[index] : undefined);
+  const keepView = (job: string | null, index: number, left: View | null) =>
+    setKeptViews((kept) => {
+      const views = { ...(kept.job === job ? kept.views : {}) };
+      if (left) views[index] = left;
+      else delete views[index];
+      return { job, views };
+    });
 
   useKetcherFixes(canvasHost, state.editorMounted);
   useCanvasResizeKick(canvasHost, Boolean(ketcher));
@@ -198,6 +220,12 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
   const onReady = (instance: Ketcher) => {
     setKetcher(instance);
     setTimeout(settleFocus, 200);
+  };
+
+  // Back to the structure: the focus goes to the strip that opened the original, so the next press flips again.
+  const closeOriginal = () => {
+    setOriginalFor(null);
+    originalToggle.current?.focus({ preventScroll: true });
   };
 
   const close = () => {
@@ -312,11 +340,32 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
         )}
 
         {/* The comparison row: the original crop on the left, Ketcher on the right at the same height (the crop above it where
-            the panel is narrow). The canvas keeps its place in the tree whatever the crop does, so Ketcher is never remounted. */}
+            the panel is narrow). The canvas keeps its place in the tree whatever the crop does, so Ketcher is never remounted.
+            The crop is a button: it enlarges the original in the canvas's place (same box, so the two can be flipped and
+            compared), and a second press flips back. Ketcher stays mounted and the same size under it, inert. */}
         <div className="dc-editor__compare" data-active={view !== undefined}>
           {view && (
-            <figure className="dc-compare__crop">
-              <CropImage className="dc-compare__img" src={view.result.cropUrl} alt={strings.tile.cropAlt(view.number)} />
+            <figure className="dc-compare__crop" data-expanded={showOriginal}>
+              {cropMissing ? (
+                <span className="dc-compare__img dc-crop--none" data-crop-missing="true">
+                  {strings.tile.noPicture}
+                </span>
+              ) : (
+                <button
+                  ref={originalToggle}
+                  type="button"
+                  className="dc-compare__toggle"
+                  aria-expanded={showOriginal}
+                  aria-controls={showOriginal ? ORIGINAL_VIEWER : undefined}
+                  onClick={() => (showOriginal ? closeOriginal() : setOriginalFor(view.index))}
+                >
+                  <CropImage className="dc-compare__img" src={view.result.cropUrl} alt="" onMissing={setMissingCrop} />
+                  <span className="dc-compare__action">
+                    {showOriginal ? <IconShrink size={14} /> : <IconEnlarge size={14} />}
+                    {showOriginal ? strings.editor.backToStructure : strings.editor.enlargeOriginal}
+                  </span>
+                </button>
+              )}
               <figcaption>{strings.editor.original(pageNumber(view))}</figcaption>
             </figure>
           )}
@@ -327,6 +376,7 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
             role="group"
             aria-label={strings.editor.canvasLabel}
             aria-busy={swapping}
+            inert={showOriginal}
             onKeyDownCapture={onCanvasKeyDownCapture}
           >
             {state.editorMounted && <KetcherPanel onReady={onReady} />}
@@ -339,6 +389,17 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
               </div>
             )}
           </div>
+          {view && showOriginal && (
+            <OriginalViewer
+              key={view.index}
+              id={ORIGINAL_VIEWER}
+              src={view.result.cropUrl}
+              page={pageNumber(view)}
+              onClose={closeOriginal}
+              initialView={keptView(view.index)}
+              onLeave={(left) => keepView(state.jobId, view.index, left)}
+            />
+          )}
         </div>
 
         {view && (

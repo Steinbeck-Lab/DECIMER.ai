@@ -148,6 +148,17 @@
   --dc-crop-h: clamp(80px, 12dvh, 120px);
   --dc-compare-h: clamp(360px, calc(100dvh - 600px), 1100px);
   --dc-canvas-h: clamp(300px, calc(100dvh - 600px - var(--dc-crop-h) - 12px), 1100px);
+  /* The enlarged original (.dc-original) takes the canvas's cell, over it: the two flip in one box. */
+  grid-template-areas: 'crop' 'canvas';
+}
+
+.dc-editor__compare[data-active='true'] > .dc-compare__crop {
+  grid-area: crop;
+}
+
+.dc-editor__compare[data-active='true'] > .dc-editor__canvas,
+.dc-editor__compare[data-active='true'] > .dc-original {
+  grid-area: canvas;
 }
 
 /* The original: white ground, the whole picture (nothing cropped), its caption in mono. */
@@ -187,15 +198,179 @@
   letter-spacing: 0.02em;
 }
 
+/* The crop is the button that enlarges it: the whole picture is the target, and the chip beside it (never over it) says
+   what it does: to its right in the short strip, below it in the side column. While the original is enlarged, the strip
+   wears the copper inspection frame and the chip offers the way back. */
+.dc-compare__toggle {
+  display: flex;
+  flex: 1 1 0;
+  align-items: flex-end;
+  gap: 10px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: zoom-in;
+}
+
+.dc-compare__crop[data-expanded='true'] {
+  border-color: var(--dc-copper);
+  box-shadow: 0 0 0 1px var(--dc-copper);
+}
+
+.dc-compare__crop[data-expanded='true'] .dc-compare__toggle {
+  cursor: zoom-out;
+}
+
+.dc-compare__toggle > .dc-compare__img {
+  align-self: stretch;
+  height: auto;
+  min-width: 0;
+}
+
+.dc-compare__action {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 11px 0 9px;
+  border-radius: 999px;
+  background: var(--dc-egg);
+  color: var(--dc-ink);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: var(--dc-porcelain-egg);
+  transition: box-shadow 160ms var(--dc-ease);
+}
+
+.dc-compare__toggle:hover .dc-compare__action {
+  box-shadow: var(--dc-porcelain-egg-raised);
+}
+
+.dc-compare__toggle:active .dc-compare__action {
+  background: var(--dc-egg-deep);
+  box-shadow: var(--dc-porcelain-egg-pressed);
+}
+
+/* The enlarged original: the same white box and hairline as Ketcher's canvas, in its place. The picture moves in the
+   stage; the controls have a gutter of their own on the right, so the fitted picture is never under them. */
+.dc-original {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--dc-line);
+  border-radius: 16px;
+  background: var(--dc-white);
+  animation: dc-original-in 200ms var(--dc-ease);
+}
+
+@keyframes dc-original-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+.dc-original__stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  /* The fingers belong to the picture: no page scroll, no browser zoom, no text selection or callout. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: zoom-in;
+}
+
+.dc-original__stage[data-zoomed='true'] {
+  cursor: grab;
+}
+
+.dc-original__stage[data-zoomed='true']:active {
+  cursor: grabbing;
+}
+
+/* The box clips, so the ring goes inside it. */
+.dc-original__stage:focus-visible {
+  outline-offset: -4px;
+  border-radius: 14px;
+}
+
+.dc-original__img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.dc-original__img[data-glide='true'] {
+  transition: transform 220ms var(--dc-ease);
+}
+
+.dc-original__none {
+  display: grid;
+  height: 100%;
+  place-items: center;
+  color: var(--dc-muted);
+  font-size: 0.875rem;
+}
+
+.dc-original__tools {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 8px 8px 0;
+}
+
+.dc-original__tools .dc-icon-button[aria-disabled='true'],
+.dc-original__tools .dc-icon-button[aria-disabled='true']:hover,
+.dc-original__tools .dc-icon-button[aria-disabled='true']:active {
+  opacity: 0.4;
+  background: var(--dc-egg);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.dc-original__gap {
+  height: 1px;
+  margin: 2px 6px;
+  background: var(--dc-line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-original {
+    animation: none;
+  }
+  .dc-original__img[data-glide='true'] {
+    transition: none;
+  }
+}
+
 /* Wide enough for both side by side: the panel's inner width is at least 600 px (the side panel from 1320 px of window, a sheet from 660 px). */
 @media (min-width: 1320px), (min-width: 660px) and (max-width: 899px) {
   .dc-editor__compare[data-active='true'] {
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    grid-template-areas: 'crop canvas';
     align-items: stretch;
   }
   .dc-editor__compare[data-active='true'] .dc-compare__crop,
   .dc-editor__compare[data-active='true'] .dc-editor__canvas {
     height: var(--dc-compare-h);
+  }
+  .dc-compare__toggle {
+    flex-direction: column;
   }
 }
 

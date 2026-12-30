@@ -22,3 +22,11 @@ test('another crop is tried again after one failed', () => {
   rerender(<CropImage src="/b.png" alt="" />);
   expect(container.querySelector('img')?.getAttribute('src')).toBe('/b.png');
 });
+
+test('tells its owner which crop failed, so the owner can stop offering to enlarge it', () => {
+  const missing: string[] = [];
+  const { container } = render(<CropImage src="/a.png" alt="" onMissing={(src) => missing.push(src)} />);
+  expect(missing).toEqual([]);
+  fireEvent.error(container.querySelector('img')!);
+  expect(missing).toEqual(['/a.png']);
+});
