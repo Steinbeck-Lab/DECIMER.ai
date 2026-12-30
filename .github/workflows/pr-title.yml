@@ -1,7 +1,9 @@
 name: PR title
 
+# pull_request, not pull_request_target: GitHub blocks pull_request_target on public
+# repositories by default, and the check only reads the PR, so a read-only token is enough.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions:
