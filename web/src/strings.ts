@@ -368,7 +368,6 @@ export const strings = {
       opsin_acids: 'OPSIN reads each component acid; together they rebuild this structure',
       identity: 'Exact match in a curated list',
     } as Record<string, string>,
-    cropAlt: (n: number) => `Original crop of structure ${n}`,
     /** Read before the number, so a button is named "Structure 4 (2R)-3,3-bis… Checked". */
     structure: 'Structure',
   },
@@ -402,6 +401,14 @@ export const strings = {
       clipboard: 'Clipboard for the structure editor',
     },
     original: (page: number) => `Original, page ${page}`,
+    /** The original crop opens over the editor, in its place, to compare the two (OriginalViewer). */
+    enlargeOriginal: 'Enlarge the original',
+    backToStructure: 'Back to the structure',
+    originalEnlarged: (page: number) => `Original, page ${page}, enlarged`,
+    zoomIn: 'Zoom in',
+    zoomOut: 'Zoom out',
+    zoomFit: 'Fit the whole picture',
+    zoomHelp: 'Pinch, scroll or press plus and minus to zoom. Drag or use the arrow keys to move. Escape goes back to the structure.',
     name: 'Name',
     change: 'Change',
     changeNone: 'Same as recognised',

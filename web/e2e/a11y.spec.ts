@@ -83,6 +83,19 @@ test('the panel when the editor could not load a structure: the alert and "Try a
   await audit(page, 'load failure', KETCHER);
 });
 
+test('the enlarged original over the editor: the strip, the viewer and its buttons are audited', async ({ page }) => {
+  test.setTimeout(120_000);
+  await results(page);
+  await page.getByRole('button', { name: /^Structure 6\b/ }).click();
+  await waitForEditor(page);
+  await page.getByRole('button', { name: 'Enlarge the original' }).click();
+  await page.getByRole('group', { name: /^Original, page \d+, enlarged$/ }).waitFor();
+  await page.locator('.dc-original__img[data-scale]').waitFor();
+  await page.waitForTimeout(400); // the opening fade: a contrast reading in the middle of it is not a reading of the design
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await audit(page, 'enlarged original', KETCHER);
+});
+
 test('static pages', async ({ page }) => {
   for (const hash of ['#/about', '#/privacy', '#/impressum']) {
     await page.goto(`./${hash}`);
