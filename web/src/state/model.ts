@@ -1,4 +1,4 @@
-import type { ApiErrorCode, Job, ValidateResponse } from '../api/contract';
+import type { ApiErrorCode, Job, RecognitionModel, ValidateResponse } from '../api/contract';
 import type { FileKind, SelectionError } from '../upload/files';
 
 export type Phase = 'empty' | 'working' | 'results' | 'failed';
@@ -50,6 +50,8 @@ export interface Notice {
 
 export interface State {
   phase: Phase;
+  /** The model the next upload asks for (the upload screen's switch); kept across uploads. */
+  model: RecognitionModel;
   /** Shown on the empty screen: why the last upload was refused. */
   problem: Problem | null;
   failure: Failure | null;
@@ -78,6 +80,7 @@ export interface State {
 
 export const initialState: State = {
   phase: 'empty',
+  model: 'v3',
   problem: null,
   failure: null,
   sources: [],

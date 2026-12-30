@@ -20,7 +20,7 @@ from .clientip import fairness_key, real_client_ip
 from .errors import ApiError, ErrorResponse, not_found, unavailable
 from .ingest_gate import IngestBusy
 from .media import resolve_media
-from .models import Job, JobStatus, JobView, is_valid_job_id, new_job_id
+from .models import Job, JobStatus, JobView, RecognitionModel, is_valid_job_id, new_job_id
 from .settings import Settings
 from .store import Admission, Reservation
 from .uploads import FileKind, Upload, classify
@@ -33,7 +33,8 @@ router = APIRouter(prefix="/api")
 # Multipart framing (boundaries, headers) on top of the files themselves.
 FRAMING_SLACK_BYTES = 64 * 1024
 FILE_FIELD = "file"
-MAX_FORM_FIELDS = 2  # the client sends files only; a couple of stray fields are tolerated
+MODEL_FIELD = "model"
+MAX_FORM_FIELDS = 2  # the client sends files and the `model` field; one stray field is tolerated
 IMAGE_PNG = "image/png"
 # Peers already reported for sending X-Forwarded-For without being trusted (bounded).
 WARNED_PEERS_MAX = 32
@@ -64,7 +65,14 @@ CREATE_JOB_BODY: dict[str, Any] = {
                             "items": {"type": "string", "format": "binary"},
                             "description": "One PDF, or one or more PNG, JPEG, WebP or HEIC "
                             "images. A pasted image is one part.",
-                        }
+                        },
+                        MODEL_FIELD: {
+                            "type": "string",
+                            "enum": [model.value for model in RecognitionModel],
+                            "default": RecognitionModel.V3.value,
+                            "description": "The model that reads the structures: `v3` "
+                            "(DECIMER 3) or `v2` (DECIMER 2, which also gives a confidence).",
+                        },
                     },
                 }
             }
@@ -127,6 +135,21 @@ async def _read_form(request: Request, settings: Settings) -> FormData:
                 f"At most {settings.max_upload_files} files can be uploaded at once.",
             ) from error
         raise ApiError(400, "invalid_request", "The upload could not be read.") from error
+
+
+def _model_choice(form: FormData) -> RecognitionModel:
+    """The upload's `model` field: absent is DECIMER 3; anything but `v3` or `v2` is refused."""
+    values = form.getlist(MODEL_FIELD)
+    if not values:
+        return RecognitionModel.V3
+    if len(values) > 1 or not isinstance(values[0], str):
+        raise ApiError(400, "invalid_request", "Send the model field once, as text.")
+    try:
+        return RecognitionModel(values[0])
+    except ValueError:
+        raise ApiError(
+            400, "invalid_request", "The model field must be v3 (DECIMER 3) or v2 (DECIMER 2)."
+        ) from None
 
 
 async def find_job(request: Request, job_id: str) -> Job:
@@ -202,6 +225,7 @@ async def create_job(request: Request, response: Response) -> JobView:
         ]
         if sum(part.size or 0 for part in parts) > settings.max_upload_bytes:
             raise ApiError(413, "too_large", _too_large_message(settings.max_upload_bytes))
+        model = _model_choice(form)
         uploads = [Upload(name=part.filename or "", data=part.file) for part in parts]
         kinds = classify(uploads, deps.limits)  # cheap refusals first, before waiting for a slot
 
@@ -224,6 +248,7 @@ async def create_job(request: Request, response: Response) -> JobView:
             truncated=ingested.truncated,
             warnings=ingested.warnings,
             now=deps.store.now(),
+            model=model,
         )
         verdict = await deps.store.admit(job, reservation)
         if verdict is not Admission.OK:

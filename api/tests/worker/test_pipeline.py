@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 from decimer_api.chemistry import analyse_smiles
-from decimer_api.models import Job, JobStatus, JobWarning, StageState
+from decimer_api.models import Job, JobStatus, JobWarning, RecognitionModel, StageState
 from decimer_api.worker import errors, render
 from decimer_api.worker.pipeline import run_pipeline
 from decimer_api.worker.render import ThreadRenderer
@@ -88,7 +88,8 @@ async def test_the_order_does_not_depend_on_which_page_answers_first(make_rig: R
 
 async def test_the_result_carries_every_field(make_rig: RigFactory) -> None:
     rig = make_rig(backend=FakeBackend(layout={0: 1}))
-    job = await rig.run(await rig.pdf_job(1))
+    # DECIMER 2, which gives a confidence (DECIMER 3, the default, has none).
+    job = await rig.run(await rig.pdf_job(1, model=RecognitionModel.V2))
     (result,) = job.results
     chemistry = analyse_smiles(smiles_for(0, 0))
     assert result.smiles == chemistry.smiles
@@ -269,7 +270,7 @@ async def test_an_ocsr_crash_on_one_crop_only_spoils_that_result(make_rig: RigFa
     assert [r.valid for r in job.results] == [True, False, True]
     broken = job.results[1]
     assert (broken.smiles, broken.inchikey, broken.molfile, broken.svg) == ("", "", "", "")
-    assert broken.confidence == 0.0
+    assert broken.confidence is None  # DECIMER 3 (the default) gives no confidence
     assert broken.is_structure is True  # the classifier still answered
     assert codes(job) == ["recognition_failed"]
     assert "Structure 2" in job.warnings[0].message
@@ -408,7 +409,7 @@ async def test_an_invalid_smiles_is_kept_as_text_with_no_picture(make_rig: RigFa
         return json_response({"smiles": "c1ccccc", "token_confidence": [], "mean_confidence": 0.77})
 
     rig = make_rig(backend=FakeBackend(layout={0: 1}, hooks={"ocsr": ocsr}))
-    job = await rig.run(await rig.pdf_job(1))
+    job = await rig.run(await rig.pdf_job(1, model=RecognitionModel.V2))
     (result,) = job.results
     assert result.valid is False
     assert result.smiles == "c1ccccc"
@@ -463,10 +464,10 @@ async def test_a_failure_in_the_check_stage_also_finishes_once(
 ) -> None:
     from decimer_api.worker import pipeline
 
-    def explode(_smiles: str) -> None:
+    def explode(_smiles: str, _layout: str | None) -> None:
         raise ValueError("rdkit exploded")
 
-    monkeypatch.setattr(pipeline, "analyse_smiles", explode)
+    monkeypatch.setattr(pipeline, "analyse_prediction", explode)
     rig = make_rig(backend=FakeBackend(layout={0: 1}))
     job = await rig.run(await rig.pdf_job(1))
     assert job.status is JobStatus.FAILED

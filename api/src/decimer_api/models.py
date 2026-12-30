@@ -48,6 +48,13 @@ class JobStatus(StrEnum):
         return self in (JobStatus.DONE, JobStatus.FAILED)
 
 
+class RecognitionModel(StrEnum):
+    """The model that reads the structures of a job, chosen per upload."""
+
+    V3 = "v3"  # DECIMER 3 (the default): no confidence; atom positions from the image
+    V2 = "v2"  # DECIMER 2: a confidence per structure
+
+
 class StageName(StrEnum):
     UPLOAD = "upload"
     RENDER = "render"
@@ -81,6 +88,9 @@ class JobWarning(ApiModel):
 # Who read the SMILES as a structure: RDKit, or (when RDKit refused it) CDK alone.
 ValidBy = Literal["rdkit", "cdk"]
 
+# Where DECIMER 3 placed the atoms of a structure (`Result.coordinate_source`).
+CoordinateSource = Literal["image", "image + generated", "generated"]
+
 
 class Result(ApiModel):
     """One recognised structure, as stored. Filled in by the worker."""
@@ -103,7 +113,21 @@ class Result(ApiModel):
         description="The classifier believes this is a chemical structure. "
         "Null when the classifier gave no answer (the worker could not reach it)."
     )
-    confidence: float = Field(ge=0, le=1, description="Recognition confidence.")
+    confidence: float | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="Recognition confidence: the mean token confidence of DECIMER 2. Null for "
+        "DECIMER 3, which gives none, and when the structure was not recognised.",
+    )
+    coordinate_source: CoordinateSource | None = Field(
+        default=None,
+        description="Where the atom positions of `molfile` and `svg` come from, when DECIMER 3 "
+        "read them from the image: `image` (every atom where the image has it), `image + "
+        "generated` (the scaffold from the image, the rest laid out around it) or `generated` "
+        "(laid out by RDKit inside DECIMER). Null when the server laid the structure out "
+        "(DECIMER 2, an edited structure, or positions that did not fit the SMILES).",
+    )
     incomplete: bool = Field(
         default=False,
         description="The model stopped at its token limit without finishing: `smiles` is the "
@@ -153,6 +177,12 @@ def initial_stages() -> list[Stage]:
 class JobBase(ApiModel):
     id: str
     status: JobStatus
+    model: RecognitionModel = Field(
+        default=RecognitionModel.V2,
+        description="The model that reads the structures: `v3` (DECIMER 3, the default of a new "
+        "job) or `v2` (DECIMER 2, chosen with the upload's `model` field). A record stored "
+        "before the field existed was read by DECIMER 2.",
+    )
     stages: list[Stage]
     pages: int = Field(description="Pages in the upload (an image counts as one page).")
     pages_processed: int = Field(description="Pages that will be, or were, processed.")
@@ -182,10 +212,12 @@ class Job(JobBase):
         now: datetime,
         warnings: list[JobWarning] | None = None,
         truncated: bool = False,
+        model: RecognitionModel = RecognitionModel.V3,
     ) -> Self:
         return cls(
             id=job_id,
             status=JobStatus.QUEUED,
+            model=model,
             stages=initial_stages(),
             pages=pages,
             pages_processed=pages_processed,

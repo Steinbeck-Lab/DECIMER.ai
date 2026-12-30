@@ -11,6 +11,7 @@ const JOB_ID = 'a'.repeat(32);
 /** A job as FastAPI sends it: every field the schema marks required, and the ones with defaults left out. */
 const wireJob = (over: Partial<JobView> = {}): JobView => ({
   id: JOB_ID,
+  model: 'v3',
   status: 'queued',
   stages: [
     { name: 'upload', state: 'done' },
@@ -66,7 +67,7 @@ describe('createJob', () => {
     const a = new File(['aaa'], 'paper-1.png', { type: 'image/png' });
     const b = new File(['bbb'], 'paper-2.png', { type: 'image/png' });
     const controller = new AbortController();
-    await expect(api.createJob([a, b], controller.signal)).resolves.toEqual({ id: JOB_ID });
+    await expect(api.createJob([a, b], 'v3', controller.signal)).resolves.toEqual({ id: JOB_ID });
 
     const { url, init, headers } = call(fetchMock);
     expect(url).toBe('/api/jobs');
@@ -74,7 +75,8 @@ describe('createJob', () => {
     expect(init.body).toBeInstanceOf(FormData);
     const parts = (init.body as FormData).getAll('file') as File[];
     expect(parts.map((f) => f.name)).toEqual(['paper-1.png', 'paper-2.png']);
-    expect([...(init.body as FormData).keys()]).toEqual(['file', 'file']);
+    expect([...(init.body as FormData).keys()]).toEqual(['file', 'file', 'model']);
+    expect((init.body as FormData).get('model')).toBe('v3');
     // The browser has to write the multipart boundary itself.
     expect(headers.has('Content-Type')).toBe(false);
     expect(headers.get('Accept')).toBe('application/json');
@@ -83,13 +85,13 @@ describe('createJob', () => {
 
   test('a base URL goes in front of every path', async () => {
     const { api, fetchMock } = clientWith(() => json(wireJob(), { status: 202 }), 'https://decimer.example/');
-    await api.createJob([new File(['x'], 'a.png')]);
+    await api.createJob([new File(['x'], 'a.png')], 'v3');
     expect(call(fetchMock).url).toBe('https://decimer.example/api/jobs');
   });
 
   test('a 202 without a job id is an error, not a job that can never be polled', async () => {
     const { api } = clientWith(() => json({ nope: true }, { status: 202 }));
-    await expect(api.createJob([new File(['x'], 'a.png')])).rejects.toMatchObject({ code: 'unknown' });
+    await expect(api.createJob([new File(['x'], 'a.png')], 'v3')).rejects.toMatchObject({ code: 'unknown' });
   });
 });
 
@@ -243,7 +245,7 @@ describe('error mapping', () => {
     [500, 'internal_error'],
   ])('%i %s: the API\'s code, status and message', async (status, code) => {
     const { api } = clientWith(() => json(detail(code), { status }));
-    const error = await api.createJob([new File(['x'], 'a.png')]).catch((e: unknown) => e);
+    const error = await api.createJob([new File(['x'], 'a.png')], 'v3').catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status, code, serverMessage: `message for ${code}` });
   });
@@ -266,7 +268,7 @@ describe('error mapping', () => {
 
   test('FastAPI\'s own validation error (detail is a list) is invalid_request', async () => {
     const { api } = clientWith(() => json({ detail: [{ loc: ['body', 'file'], msg: 'Field required', type: 'missing' }] }, { status: 422 }));
-    await expect(api.createJob([new File(['x'], 'a.png')])).rejects.toMatchObject({ code: 'invalid_request', status: 422, serverMessage: null });
+    await expect(api.createJob([new File(['x'], 'a.png')], 'v3')).rejects.toMatchObject({ code: 'invalid_request', status: 422, serverMessage: null });
   });
 
   test.each([
@@ -304,7 +306,7 @@ describe('error mapping', () => {
   // fetch resolves at the headers; the body can still fail on the way (the connection drops: a TypeError).
   const droppedBody = (error: unknown) => new Response(new ReadableStream({ start: (stream) => stream.error(error) }), { status: 200 });
   const BODY_CALLS: [string, (api: HttpApiClient) => Promise<unknown>][] = [
-    ['createJob', (api) => api.createJob([new File(['x'], 'a.png')])],
+    ['createJob', (api) => api.createJob([new File(['x'], 'a.png')], 'v3')],
     ['getJob', (api) => api.getJob(JOB_ID)],
     ['validate', (api) => api.validate(JOB_ID, 0, 'M')],
     ['exportJob', (api) => api.exportJob(JOB_ID, { format: 'zip', molfiles: {} })],
@@ -328,7 +330,7 @@ describe('error mapping', () => {
     const { api } = clientWith(() => new Response('<html>hello</html>', { status: 200 }));
     const error = await api.getJob(JOB_ID).catch((e: unknown) => e);
     expect(error).not.toMatchObject({ code: 'network' });
-    await expect(api.createJob([new File(['x'], 'a.png')])).rejects.toMatchObject({ code: 'unknown', status: 200 });
+    await expect(api.createJob([new File(['x'], 'a.png')], 'v3')).rejects.toMatchObject({ code: 'unknown', status: 200 });
   });
 
   test('Retry-After on a 429 or 503 is carried on the error, in milliseconds', async () => {

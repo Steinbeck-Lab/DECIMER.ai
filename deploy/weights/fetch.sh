@@ -6,9 +6,8 @@
 # verify is removed again, so a directory that exists here has been checked.
 #
 #   seg    deploy/weights/seg/DECIMER-Segmentation_model/mask_rcnn_molecule.h5
-#   ocsr   deploy/weights/ocsr/DECIMER-V2/{DECIMER_model,DECIMER_HandDrawn_model}/
-#          (both: the hand-drawn one stays in the image to keep a hand-drawn option possible; decimer 2.8.1
-#          never loads it)
+#   ocsr   deploy/weights/ocsr/{decimer_v3_onnx,decimer_v2_printed_onnx}/ (decimer 3.0.0: DECIMER 3, the
+#          default, and DECIMER 2 for the per-upload choice; both ONNX, each with its LICENSE and README.md)
 #   chem   deploy/weights/chem/{opsin-cli-2.9.0-jar-with-dependencies.jar,centres-cli-1.2.1.jar,
 #          cdk-2.8.jar}
 #   cls    nothing to fetch: the weights ship inside the pip package; cls.Dockerfile checks the
@@ -18,15 +17,13 @@
 #
 # Sources
 #   archive  a local directory of earlier downloads, only when you name one with --archive DIR (or
-#            $WEIGHTS_ARCHIVE). Its layout: segmentation/mask_rcnn_molecule.h5 and
-#            decimer-transformer/DECIMER-V2/DECIMER_model/. It does not have the hand-drawn model, which
-#            therefore always comes from Zenodo.
-#   zenodo   https://zenodo.org/records/{10663579,8300489,10781330}, each download also checked
-#            against the MD5 Zenodo publishes for the file (below), the zips against the SHA-256 in
-#            services/ocsr/README.md, then every file against SHA256SUMS.
+#            $WEIGHTS_ARCHIVE), for seg only. Its layout: segmentation/mask_rcnn_molecule.h5.
+#   zenodo   https://zenodo.org/records/{10663579,25454666}, each download also checked against the MD5
+#            Zenodo publishes for the file (below), the ocsr zips against the SHA-256 in decimer 3.0.0
+#            (DECIMER/decimer.py), then every file against SHA256SUMS.
 #   github   the three chem jars, from the OPSIN, centres and CDK (cdk-2.8) releases.
-#   default  Zenodo. With --archive DIR (or $WEIGHTS_ARCHIVE) the archive is used where it has the files and
-#            the network for the rest; --zenodo ignores the archive and uses Zenodo for all of seg and ocsr.
+#   default  Zenodo. With --archive DIR (or $WEIGHTS_ARCHIVE) the archive is used for seg when it has the
+#            file; --zenodo ignores the archive.
 # Every download is https only (also across redirects). --force fetches again even when what is there
 # already verifies.
 set -euo pipefail
@@ -38,16 +35,16 @@ use_archive=1
 force=0
 services=()
 
-# Published by Zenodo for these files (record metadata), and the SHA-256s of the zips
-# (services/ocsr/README.md, "Weights").
+# Published by Zenodo for these files (record metadata), and the SHA-256s of the zips (the ModelSpecs
+# in DECIMER/decimer.py of decimer 3.0.0).
 SEG_URL='https://zenodo.org/record/10663579/files/mask_rcnn_molecule.h5?download=1'
 SEG_MD5=edd1e6e469cfff7efa6bf8c38441a529
-MODELS_URL='https://zenodo.org/record/8300489/files/models.zip?download=1'           # DECIMER_model/
-MODELS_MD5=de78c966b0d63b290cd3f70bb81a91e7
-MODELS_SHA256=8ebc7db18fffac7e71a2cf8487708053620d124846bc9502eddac1283b431d2b
-HAND_URL='https://zenodo.org/records/10781330/files/DECIMER_HandDrawn_model.zip?download=1'
-HAND_MD5=1fece9813549417440f7c45d0c51603a
-HAND_SHA256=91c70fee79b7d64c09d433ff82e2216d16070e4d098b83da2c13d34c52439fde
+V3_URL='https://zenodo.org/records/25454666/files/decimer_v3_onnx.zip?download=1'   # decimer_v3_onnx/
+V3_MD5=d2e27458eb4aaf64b64897e7e6c7ec87
+V3_SHA256=a2f41d2c36d32ac319f400c92f7e4e4a13bf8293cd80f5f061acd68fd3d0a33f
+V2_URL='https://zenodo.org/records/25454666/files/decimer_v2_printed_onnx.zip?download=1'   # decimer_v2_printed_onnx/
+V2_MD5=88f0ec0cd99ce4dcd739727470c7cc43
+V2_SHA256=870869f82790fd94cb7d5949814042519092e76f8769d171736c3172b589c6c4
 # chem: the file is checked against SHA256SUMS afterwards; the first two URLs are the releases Orthonym
 # pins, the third is the CDK 2.8 bundle that the earlier Laravel version of decimer.ai used (the same bytes: see SHA256SUMS).
 OPSIN_URL='https://github.com/dan2097/opsin/releases/download/2.9.0/opsin-cli-2.9.0-jar-with-dependencies.jar'
@@ -112,20 +109,14 @@ fetch_seg() {
 }
 
 fetch_ocsr() {
-    local dest="$tmp/ocsr/DECIMER-V2"
+    local dest="$tmp/ocsr"
     mkdir -p "$dest"
-    if have_archive && [ -d "$archive/decimer-transformer/DECIMER-V2/DECIMER_model" ]; then
-        say "ocsr: DECIMER_model from the archive $archive"
-        copy_tree "$archive/decimer-transformer/DECIMER-V2/DECIMER_model" "$dest/"
-    else
-        download "$MODELS_URL" "$tmp/models.zip" "$MODELS_MD5" "$MODELS_SHA256"
-        unzip_to "$tmp/models.zip" "$dest"   # the zip's top level directory is DECIMER_model/
-        rm -f "$tmp/models.zip"
-    fi
-    # Not loaded by the service (decimer 2.8.1 only loads it for hand_drawn=True), but baked in (see the header).
-    download "$HAND_URL" "$tmp/hand.zip" "$HAND_MD5" "$HAND_SHA256"
-    unzip_to "$tmp/hand.zip" "$dest"          # top level directory DECIMER_HandDrawn_model/
-    rm -f "$tmp/hand.zip"
+    download "$V3_URL" "$tmp/v3.zip" "$V3_MD5" "$V3_SHA256"
+    unzip_to "$tmp/v3.zip" "$dest"   # the zip's top level directory is decimer_v3_onnx/
+    rm -f "$tmp/v3.zip"
+    download "$V2_URL" "$tmp/v2.zip" "$V2_MD5" "$V2_SHA256"
+    unzip_to "$tmp/v2.zip" "$dest"   # top level directory decimer_v2_printed_onnx/
+    rm -f "$tmp/v2.zip"
     chmod -R a+rX "$tmp/ocsr"
 }
 

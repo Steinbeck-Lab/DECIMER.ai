@@ -13,11 +13,13 @@ import pytest
 from decimer_service import Limits
 from helpers import (
     DAIDZEIN,
+    DAIDZEIN_TOKENS,
     FakePredictor,
     cut_off,
     image_bytes,
     jpeg_with_exif_orientation,
     library_flatten,
+    ocsr,
     png_declaring,
 )
 from numpy.typing import NDArray
@@ -26,14 +28,22 @@ from PIL import Image
 from decimer_ocsr import model as model_module
 from decimer_ocsr.model import OcsrModel
 
+V2 = {"model": "v2"}
+
 
 def read(predictor: FakePredictor, data: bytes | None = None) -> dict[str, Any]:
-    return OcsrModel(predictor).infer(data if data is not None else image_bytes(), {})
+    """The v2 answer (with token confidences) for the answer of `predictor`."""
+    return ocsr(v2=predictor).infer(data if data is not None else image_bytes(), V2)
+
+
+def read_v3(predictor: FakePredictor, data: bytes | None = None) -> dict[str, Any]:
+    """The default (v3) answer for the answer of `predictor`."""
+    return ocsr(predictor).infer(data if data is not None else image_bytes(), {})
 
 
 def seen_by_predictor(data: bytes) -> NDArray[np.uint8]:
     fake = FakePredictor()
-    OcsrModel(fake).infer(data, {})
+    ocsr(fake).infer(data, {})
     (array,) = fake.calls
     return array
 
@@ -41,12 +51,142 @@ def seen_by_predictor(data: bytes) -> NDArray[np.uint8]:
 # --- the response ---------------------------------------------------------------------------
 
 
-def test_response_is_exactly_smiles_token_confidence_mean_confidence_and_incomplete() -> None:
+KEYS = {
+    "model",
+    "smiles",
+    "token_confidence",
+    "mean_confidence",
+    "incomplete",
+    "molblock",
+    "coordinate_source",
+}
+
+
+def test_response_is_exactly_model_smiles_confidences_and_incomplete() -> None:
     result = read(FakePredictor())
 
-    assert set(result) == {"smiles", "token_confidence", "mean_confidence", "incomplete"}
+    assert set(result) == KEYS
+    assert result["model"] == "v2"
     assert result["smiles"] == DAIDZEIN
     assert result["incomplete"] is False
+
+
+# --- the default model: DECIMER 3 ----------------------------------------------------------
+
+
+def test_the_default_model_is_v3_and_gives_no_confidence() -> None:
+    result = read_v3(FakePredictor())
+
+    assert result == {
+        "model": "v3",
+        "smiles": DAIDZEIN,
+        "token_confidence": None,
+        "mean_confidence": None,
+        "incomplete": False,
+        "molblock": None,  # the fake gives no coordinates
+        "coordinate_source": None,
+    }
+    assert json.loads(json.dumps(result)) == result
+
+
+def test_model_v3_asked_for_by_name_is_the_default() -> None:
+    v3, v2 = FakePredictor(), FakePredictor()
+    assert ocsr(v3, v2=v2).infer(image_bytes(), {"model": "v3"})["model"] == "v3"
+    assert (len(v3.calls), len(v2.calls)) == (1, 0)
+
+
+def test_model_v2_goes_to_the_v2_predictor_only() -> None:
+    v3, v2 = FakePredictor(), FakePredictor()
+    result = ocsr(v3, v2=v2).infer(image_bytes(), V2)
+    assert result["model"] == "v2"
+    assert result["token_confidence"] == [[t, float(c)] for t, c in DAIDZEIN_TOKENS]
+    assert (len(v3.calls), len(v2.calls)) == (0, 1)
+
+
+@pytest.mark.parametrize("bad", ["v1", "V2", "v3-nc", "nc", "", "v2 "])
+def test_an_unknown_model_is_a_422_before_the_image_is_decoded(bad: str) -> None:
+    # v3-nc (the non-commercial model) is not offered: nothing in a request can load it.
+    v3, v2 = FakePredictor(), FakePredictor()
+    with pytest.raises(ValueError, match=r"^unknown model .*one of v3, v2"):
+        ocsr(v3, v2=v2).infer(b"not even an image", {"model": bad})
+    assert v3.calls == v2.calls == []
+
+
+def test_the_models_are_pinned() -> None:
+    assert model_module.MODELS == ("v3", "v2")
+    assert model_module.DEFAULT_MODEL == "v3"
+
+
+def test_a_v3_decode_cut_off_at_the_token_limit_is_returned_flagged_incomplete() -> None:
+    result = read_v3(FakePredictor(cut_off()))
+    assert result["smiles"] == "C" * 302
+    assert result["incomplete"] is True
+    assert result["token_confidence"] is None
+
+
+def v3_model(answer: model_module.Prediction) -> OcsrModel:
+    return OcsrModel(v3_fn=lambda array: answer, v2_fn=lambda array: ("", [], False))
+
+
+@pytest.mark.parametrize("source", ["image", "image + generated", "generated"])
+def test_the_v3_coordinates_are_passed_on_as_they_come(source: str) -> None:
+    answer = model_module.Prediction("CC", None, False, "MOL BLOCK", source)
+    result = v3_model(answer).infer(image_bytes(), {})
+    assert result["molblock"] == "MOL BLOCK"
+    assert result["coordinate_source"] == source
+
+
+@pytest.mark.parametrize(
+    ("molblock", "source"),
+    [("MOL BLOCK", None), (None, "image"), ("MOL BLOCK", "made up")],
+)
+def test_a_v3_coordinate_answer_that_does_not_fit_together_is_our_error(
+    molblock: str | None, source: str | None
+) -> None:
+    answer = model_module.Prediction("CC", None, False, molblock, source)
+    with pytest.raises(RuntimeError, match="coordinate source"):
+        v3_model(answer).infer(image_bytes(), {})
+
+
+def test_a_v3_answer_without_coordinates_is_fine() -> None:
+    # The library gives no MOL block when RDKit cannot read the prediction.
+    result = v3_model(model_module.Prediction("C1CC", None, False, None, None)).infer(
+        image_bytes(), {}
+    )
+    assert (result["molblock"], result["coordinate_source"]) == (None, None)
+
+
+def test_a_v2_answer_with_coordinates_is_our_error() -> None:
+    model = OcsrModel(
+        v3_fn=lambda array: ("", None, False),
+        v2_fn=lambda array: model_module.Prediction("C", [("C", 0.5)], False, "MB", "image"),
+    )
+    with pytest.raises(RuntimeError, match="DECIMER 2 has no coordinates"):
+        model.infer(image_bytes(), V2)
+
+
+def test_an_empty_v3_prediction_is_an_empty_smiles() -> None:
+    assert read_v3(FakePredictor(("", [])))["smiles"] == ""
+
+
+def test_a_v3_predictor_that_returns_no_string_is_our_error() -> None:
+    model = model_module.OcsrModel(
+        v3_fn=lambda array: (None, None, False),  # type: ignore[arg-type, return-value]
+        v2_fn=lambda array: ("", [], False),
+    )
+    with pytest.raises(RuntimeError, match="instead of a SMILES string"):
+        model.infer(image_bytes(), {})
+
+
+def test_an_incomplete_v3_answer_is_logged_without_its_smiles(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="decimer_ocsr"):
+        read_v3(FakePredictor(cut_off("N")))
+    messages = [r.getMessage() for r in caplog.records if r.name == "decimer_ocsr"]
+    assert messages == [
+        "decode stopped at the token limit (v3): 302 characters, flagged incomplete"
+    ]
 
 
 def test_response_holds_plain_python_types_that_survive_json() -> None:
@@ -97,10 +237,13 @@ def test_an_empty_prediction_is_an_empty_smiles_no_tokens_and_zero_confidence() 
     result = read(FakePredictor(("", [])))
 
     assert result == {
+        "model": "v2",
         "smiles": "",
         "token_confidence": [],
         "mean_confidence": 0.0,
         "incomplete": False,
+        "molblock": None,
+        "coordinate_source": None,
     }
     assert type(result["mean_confidence"]) is float
 
@@ -123,58 +266,43 @@ def test_a_decode_cut_off_at_the_token_limit_is_returned_flagged_incomplete() ->
     assert result["incomplete"] is True
 
 
-def test_an_incomplete_answer_keeps_the_tokens_adding_up_to_the_smiles() -> None:
-    # The library leaves out the confidence of the last token, so it is put back with 0.0 ("not
-    # reported"): token_confidence still concatenates to `smiles`, as the README promises, and the
-    # mean is that of the pairs returned (it includes the 0.0).
+def test_an_incomplete_v2_answer_keeps_every_token_and_its_confidence() -> None:
+    # decimer 3.0 returns a confidence for every token of a cut-off decode (2.8.1 left out the
+    # last one): the tokens add up to the SMILES and the mean is over all of them.
     result = read(FakePredictor(cut_off("Cl", head=[("C", 0.5), ("N", 0.25)])))
 
     pairs = result["token_confidence"]
     assert len(pairs) == 302
     assert pairs[:2] == [["C", 0.5], ["N", 0.25]]
-    assert pairs[-2:] == [["C", 0.9], ["Cl", 0.0]]
+    assert pairs[-2:] == [["C", 0.9], ["Cl", 0.9]]
     assert "".join(token for token, _ in pairs) == result["smiles"]
-    assert result["mean_confidence"] == pytest.approx((0.5 + 0.25 + 299 * 0.9) / 302)
+    assert result["mean_confidence"] == pytest.approx((0.5 + 0.25 + 300 * 0.9) / 302)
     assert result["incomplete"] is True
     assert json.loads(json.dumps(result)) == result
 
 
-def test_a_complete_answer_is_not_flagged_incomplete_whatever_its_confidence() -> None:
-    result = read(FakePredictor(("CCC", [("C", 0.01), ("C", 0.01), ("C", 0.01)])))
-    assert result["incomplete"] is False
+def test_incomplete_comes_from_the_library_warning_not_from_the_length() -> None:
+    # A long answer without the warning is complete; a short one with it is incomplete.
+    smiles, pairs, _ = cut_off()
+    assert read(FakePredictor((smiles, pairs)))["incomplete"] is False
+    assert read(FakePredictor(("CC", [("C", 0.9), ("C", 0.9)], True)))["incomplete"] is True
 
 
-@pytest.mark.parametrize("last", ["C", "[", "1", "@", "Cl", "Br", "Si", "Zr"])
-def test_the_dropped_token_may_be_any_one_vocabulary_token(last: str) -> None:
-    result = read(FakePredictor(cut_off(last)))
-    assert result["incomplete"] is True
-    assert result["token_confidence"][-1] == [last, 0.0]
+def test_the_token_limits_are_pinned() -> None:
+    assert model_module.TOKEN_LIMITS == {"v3": 512, "v2": 302}
 
 
 @pytest.mark.parametrize(
     "answer",
     [
-        ("C", []),  # a prefix, but no confidences at all
-        ("CCC", [("C", 0.9), ("C", 0.9)]),  # a prefix, two confidences: not at the limit
-        (cut_off()[0], cut_off()[1][:-1]),  # 300 confidences for 302 tokens: two are missing
-        (cut_off()[0] + "C", cut_off()[1][:-1]),  # 300 confidences for 303 tokens
+        ("CCC", [("C", 0.9), ("C", 0.9)]),  # a prefix: one confidence missing
+        ("CCC", [("C", 0.9), ("C", 0.9)], True),  # also when the decode was cut off
+        ("C", []),
     ],
 )
-def test_a_prefix_that_is_not_one_token_short_of_the_limit_is_our_error(
-    answer: tuple[str, list[tuple[str, float]]],
-) -> None:
-    # Only a decode that stopped at the limit is flagged; any other answer whose confidences stop
-    # short of the SMILES means the library changed (a 500, not a result a user could take for a
-    # reading).
-    with pytest.raises(RuntimeError, match="confidences for a SMILES that is longer"):
+def test_confidences_that_stop_short_of_the_smiles_are_our_error(answer: Any) -> None:
+    with pytest.raises(RuntimeError, match="do not add up"):
         read(FakePredictor(answer))
-
-
-@pytest.mark.parametrize("leftover", ["CC", "Cc", "Xx", "Cl2", "cc", "()"])
-def test_a_dropped_text_that_is_not_one_token_is_our_error(leftover: str) -> None:
-    # `Cc` is two tokens (C, c), not an element; `Xx` is no vocabulary entry.
-    with pytest.raises(RuntimeError, match="is not one token"):
-        read(FakePredictor(cut_off(leftover)))
 
 
 def test_an_incomplete_answer_is_logged_without_its_smiles(
@@ -185,7 +313,7 @@ def test_an_incomplete_answer_is_logged_without_its_smiles(
 
     messages = [r.getMessage() for r in caplog.records if r.name == "decimer_ocsr"]
     assert messages == [
-        "decode stopped at the token limit: 302 tokens, returned flagged incomplete"
+        "decode stopped at the token limit (v2): 302 characters, flagged incomplete"
     ]
     assert "CCCC" not in messages[0]
 
@@ -198,27 +326,11 @@ def test_a_complete_answer_logs_nothing_about_the_token_limit(
     assert [r for r in caplog.records if "token limit" in r.getMessage()] == []
 
 
-def test_the_token_the_library_dropped_is_checked_for_a_special_spelling_too() -> None:
-    # The cut-off answer is returned only if nothing in it is a special token, the one the pairs
-    # lack included (it is only in the SMILES): that is still the 422, not a flagged answer.
-    for special in ("4unk5", "<unk>", "4pad5"):
-        with pytest.raises(ValueError, match="^no complete structure: the model wrote a special"):
-            read(FakePredictor(cut_off(special)))
-
-
 def test_a_special_token_in_a_cut_off_answer_is_still_a_422() -> None:
     # Cut off at the token limit AND a special token inside: the special token decides.
-    with pytest.raises(ValueError, match="^no complete structure: the model wrote a special"):
-        read(FakePredictor(cut_off(head=[("C", 0.9), ("4unk5", 0.9)])))
-
-
-def test_the_multi_character_tokens_are_two_letter_element_symbols() -> None:
-    # A slow test compares the set with the library's tokenizer; this is its shape.
-    assert len(model_module.MULTI_CHAR_TOKENS) == 95
-    assert all(
-        len(t) == 2 and t[0].isupper() and t[1].islower() for t in model_module.MULTI_CHAR_TOKENS
-    )
-    assert model_module.TOKEN_LIMIT == 302
+    for answer in (cut_off("4unk5"), cut_off(head=[("C", 0.9), ("4unk5", 0.9)])):
+        with pytest.raises(ValueError, match="^no complete structure: the model wrote a special"):
+            read(FakePredictor(answer))
 
 
 def test_the_422_detail_prefix_the_worker_and_ui_match_on_is_pinned() -> None:
@@ -277,11 +389,11 @@ def test_tokens_that_do_not_add_up_to_the_smiles_in_any_other_way_are_our_error(
         read(FakePredictor(("", [("C", 0.9)])))
 
 
-def test_whatever_the_params_say_the_predictor_is_called_the_same_way() -> None:
-    # The hand-drawn model is out of scope: no form field may reach the predictor.
-    fake = FakePredictor()
-    OcsrModel(fake).infer(image_bytes(), {"hand_drawn": "true", "confidence": "false"})
-    assert len(fake.calls) == 1
+def test_no_other_form_field_reaches_the_predictors() -> None:
+    # The hand-drawn models are out of scope: only `model` chooses, and only between v3 and v2.
+    v3, v2 = FakePredictor(), FakePredictor()
+    ocsr(v3, v2=v2).infer(image_bytes(), {"hand_drawn": "true", "confidence": "true"})
+    assert (len(v3.calls), len(v2.calls)) == (1, 0)
 
 
 def test_the_model_answers_from_what_the_predictor_returns_not_from_the_image() -> None:
@@ -407,7 +519,7 @@ def test_exif_orientation_is_not_applied() -> None:
 def test_bytes_that_do_not_decode_are_a_value_error(data: bytes) -> None:
     fake = FakePredictor()
     with pytest.raises(ValueError, match="could not decode image"):
-        OcsrModel(fake).infer(data, {})
+        ocsr(fake).infer(data, {})
     assert fake.calls == []
 
 
@@ -415,7 +527,7 @@ def test_bytes_that_do_not_decode_are_a_value_error(data: bytes) -> None:
 def test_formats_outside_the_allow_list_are_refused_without_a_decoder_running(fmt: str) -> None:
     fake = FakePredictor()
     with pytest.raises(ValueError, match="could not decode image"):
-        OcsrModel(fake).infer(image_bytes(8, 8, fmt=fmt), {})
+        ocsr(fake).infer(image_bytes(8, 8, fmt=fmt), {})
     assert fake.calls == []
 
 
@@ -423,14 +535,14 @@ def test_the_pixel_cap_is_decided_from_the_header_before_anything_is_decoded() -
     fake = FakePredictor()
     side = int(model_module.MAX_PIXELS**0.5) + 1
     with pytest.raises(ValueError, match="image too large"):
-        OcsrModel(fake).infer(png_declaring(side, side), {})
+        ocsr(fake).infer(png_declaring(side, side), {})
     assert fake.calls == []
 
 
 def test_the_pixel_cap_boundary_is_inclusive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(model_module, "MAX_PIXELS", 100)
     fake = FakePredictor()
-    model = OcsrModel(fake)
+    model = ocsr(fake)
 
     model.infer(image_bytes(10, 10), {})  # exactly at the cap
     with pytest.raises(ValueError, match="image too large"):
@@ -445,7 +557,7 @@ def test_the_longest_side_is_capped_too_because_memory_follows_its_square(
     # huge canvas.
     monkeypatch.setattr(model_module, "MAX_SIDE", 50)
     fake = FakePredictor()
-    model = OcsrModel(fake)
+    model = ocsr(fake)
 
     model.infer(image_bytes(50, 2), {})  # exactly at the limit, in both orientations
     model.infer(image_bytes(2, 50), {})
@@ -459,7 +571,7 @@ def test_the_longest_side_is_capped_too_because_memory_follows_its_square(
 def test_the_side_cap_is_decided_from_the_header_too() -> None:
     fake = FakePredictor()
     with pytest.raises(ValueError, match="image too long"):
-        OcsrModel(fake).infer(png_declaring(model_module.MAX_SIDE + 1, 1), {})
+        ocsr(fake).infer(png_declaring(model_module.MAX_SIDE + 1, 1), {})
     assert fake.calls == []
 
 
@@ -471,14 +583,14 @@ def test_the_caps_are_pinned() -> None:
 def test_the_cap_message_says_how_big_the_image_was(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(model_module, "MAX_PIXELS", 5)
     with pytest.raises(ValueError, match=r"image too large: 3x2 pixels, at most 5"):
-        OcsrModel(FakePredictor()).infer(image_bytes(3, 2), {})
+        ocsr(FakePredictor()).infer(image_bytes(3, 2), {})
 
 
 def test_an_image_pillow_itself_calls_a_decompression_bomb_is_too_large_not_undecodable() -> None:
     # Pillow refuses to even open images above twice its own limit (about 179 Mpx); the answer
     # should still say why.
     with pytest.raises(ValueError, match="image too large"):
-        OcsrModel(FakePredictor()).infer(png_declaring(20_000, 20_000), {})
+        ocsr(FakePredictor()).infer(png_declaring(20_000, 20_000), {})
 
 
 def test_an_unsupported_pixel_mode_is_a_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -488,14 +600,21 @@ def test_an_unsupported_pixel_mode_is_a_value_error(monkeypatch: pytest.MonkeyPa
     fake = FakePredictor()
 
     with pytest.raises(ValueError, match="unsupported pixel mode: LAB"):
-        OcsrModel(fake).infer(lab, {})
+        ocsr(fake).infer(lab, {})
     assert fake.calls == []
 
 
-def test_the_real_predictor_loads_the_printed_model_up_front_and_asks_for_it_with_confidence(
+MOLBLOCK = "\n  stand-in\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n"
+
+
+def stand_in_decimer(
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The wiring to the library, without TensorFlow: a stand-in `DECIMER` module records the calls.
+    answer: Any,
+    warn: list[tuple[str, type[Warning]]] | None = None,
+) -> tuple[list[tuple[object, dict[str, object]]], list[dict[str, object]]]:
+    """A stand-in `DECIMER` module that records how it is loaded and called."""
+    import warnings as warnings_module
+
     seen: list[tuple[object, dict[str, object]]] = []
     loads: list[dict[str, object]] = []
 
@@ -503,23 +622,86 @@ def test_the_real_predictor_loads_the_printed_model_up_front_and_asks_for_it_wit
         assert seen == []  # before any prediction: the first request must not pay for the load
         loads.append(kwargs)
 
-    def predict_SMILES(image: object, **kwargs: object) -> tuple[str, list[tuple[str, float]]]:  # noqa: N802
+    def predict_SMILES(image: object, **kwargs: object) -> Any:  # noqa: N802
         seen.append((image, kwargs))
-        return "CC", [("C", 0.5), ("C", 0.75)]
+        for message, category in warn or []:
+            warnings_module.warn(message, category, stacklevel=2)
+        value = answer(kwargs) if callable(answer) else answer
+        if kwargs.get("coordinates"):  # a DecimerResult
+            return types.SimpleNamespace(smiles=value, molblock=MOLBLOCK, coordinate_source="image")
+        return value
 
     stand_in = types.ModuleType("DECIMER")
     stand_in.load_models = load_models  # type: ignore[attr-defined]
     stand_in.predict_SMILES = predict_SMILES  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "DECIMER", stand_in)
+    return seen, loads
 
-    predict = model_module._real_predict_fn()
-    # Said outright (the library's defaults happen to be the same): only the printed model.
-    assert loads == [{"printed": True, "hand_drawn": False}]
-    answer = predict("ARRAY")  # type: ignore[arg-type]
 
-    assert answer == ("CC", [("C", 0.5), ("C", 0.75)])
-    assert seen == [("ARRAY", {"confidence": True, "hand_drawn": False})]
+def test_the_real_predictors_load_both_models_up_front_and_ask_for_them_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The wiring to the library, without the models: a stand-in `DECIMER` module records the calls.
+    seen, loads = stand_in_decimer(
+        monkeypatch,
+        lambda kwargs: ("CC", [("C", 0.5), ("C", 0.75)]) if kwargs.get("confidence") else "CC",
+    )
+
+    predict_v3, predict_v2 = model_module._real_predict_fns()
+    # Said outright: DECIMER 3 and the DECIMER 2 printed model, nothing hand-drawn.
+    assert loads == [{"printed": True, "hand_drawn": False, "v2": True}]
+
+    assert predict_v3("ARRAY") == ("CC", None, False, MOLBLOCK, "image")  # type: ignore[arg-type]
+    assert predict_v2("ARRAY") == ("CC", [("C", 0.5), ("C", 0.75)], False, None, None)  # type: ignore[arg-type]
+    assert seen == [
+        ("ARRAY", {"model": "v3", "coordinates": True}),
+        ("ARRAY", {"model": "v2", "confidence": True}),
+    ]
     assert len(loads) == 1
+
+
+def test_the_library_cut_off_warning_becomes_the_flag_of_both_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stand_in_decimer(
+        monkeypatch,
+        lambda kwargs: ("CCC", [("C", 0.5)] * 3) if kwargs.get("confidence") else "CCC",
+        warn=[(model_module.CUT_OFF_WARNING + " (512 tokens) and is cut off.", UserWarning)],
+    )
+    predict_v3, predict_v2 = model_module._real_predict_fns()
+    assert predict_v3("ARRAY") == ("CCC", None, True, MOLBLOCK, "image")  # type: ignore[arg-type]
+    assert predict_v2("ARRAY") == ("CCC", [("C", 0.5)] * 3, True, None, None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("message", "category"),
+    [
+        ("something else entirely", UserWarning),
+        (model_module.CUT_OFF_WARNING, DeprecationWarning),  # the wrong kind of warning
+    ],
+)
+def test_other_warnings_do_not_make_a_v3_answer_incomplete(
+    monkeypatch: pytest.MonkeyPatch, message: str, category: type[Warning]
+) -> None:
+    stand_in_decimer(monkeypatch, "CCC", warn=[(message, category)])
+    predict_v3, _ = model_module._real_predict_fns()
+    assert predict_v3("ARRAY") == ("CCC", None, False, MOLBLOCK, "image")  # type: ignore[arg-type]
+
+
+def test_the_v2_deprecation_warning_is_kept_out_of_the_log_and_the_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import warnings as warnings_module
+
+    stand_in_decimer(
+        monkeypatch,
+        ("C", [("C", 0.5)]),
+        warn=[("confidence=True uses the DECIMER 2 model", DeprecationWarning)],
+    )
+    _, predict_v2 = model_module._real_predict_fns()
+    with warnings_module.catch_warnings():
+        warnings_module.simplefilter("error")  # any warning that escapes would raise here
+        assert predict_v2("ARRAY") == ("C", [("C", 0.5)], False, None, None)  # type: ignore[arg-type]
 
 
 def test_what_the_library_printed_is_logged_even_when_importing_it_fails(
@@ -539,7 +721,7 @@ def test_what_the_library_printed_is_logged_even_when_importing_it_fails(
         caplog.at_level(logging.INFO, logger="decimer_ocsr"),
         pytest.raises(OSError, match="reset"),
     ):
-        model_module._real_predict_fn()
+        model_module._real_predict_fns()
 
     assert "Downloading trained model to /some/dir" in caplog.text
 
@@ -565,7 +747,7 @@ def test_what_the_library_printed_is_logged_even_when_loading_the_models_fails(
         caplog.at_level(logging.INFO, logger="decimer_ocsr"),
         pytest.raises(OSError, match="reset"),
     ):
-        model_module._real_predict_fn()
+        model_module._real_predict_fns()
 
     assert "Downloading trained model to /some/dir" in caplog.text
 
@@ -589,7 +771,7 @@ def test_what_the_library_printed_is_logged_when_it_succeeds(
     monkeypatch.delitem(sys.modules, "DECIMER", raising=False)
 
     with caplog.at_level(logging.INFO, logger="decimer_ocsr"):
-        model_module._real_predict_fn()
+        model_module._real_predict_fns()
 
     assert "printed while importing" in caplog.text
     assert "printed while loading" in caplog.text
@@ -638,7 +820,7 @@ def test_requests_and_selftests_never_overlap_on_the_one_model() -> None:
     # /readyz runs the selftest outside the /infer gate, so it can overlap a request. A selftest
     # that finds the model busy returns at once (see below), so it may or may not call the model.
     fake = FakePredictor(delay=0.05)
-    model = OcsrModel(fake)
+    model = ocsr(fake)
     threads = [threading.Thread(target=model.infer, args=(image_bytes(), {})) for _ in range(3)] + [
         threading.Thread(target=model.selftest) for _ in range(2)
     ]
@@ -657,7 +839,7 @@ def test_requests_and_selftests_never_overlap_on_the_one_model() -> None:
 
 def test_selftest_passes_when_the_model_reads_the_embedded_structure_correctly() -> None:
     fake = FakePredictor()
-    OcsrModel(fake).selftest()
+    ocsr(fake).selftest()
     (array,) = fake.calls
     assert array.ndim == 3  # a real image went through the whole decode path
 
@@ -666,26 +848,39 @@ def test_selftest_fails_when_the_model_reads_a_different_structure() -> None:
     # A model that runs but answers wrongly (wrong weights, broken tokenizer) must not be ready.
     fake = FakePredictor(("CCO", [("C", 0.99), ("C", 0.99), ("O", 0.99)]))
     with pytest.raises(RuntimeError, match="selftest failed") as excinfo:
-        OcsrModel(fake).selftest()
+        ocsr(fake).selftest()
     assert "'CCO'" in str(excinfo.value)  # what it read
     assert DAIDZEIN in str(excinfo.value)  # what it should have read
 
 
+def test_selftest_checks_the_v2_model_too() -> None:
+    # A request may ask for either model, so both are checked; the message says which failed.
+    v2 = FakePredictor(("CCO", [("C", 0.99), ("C", 0.99), ("O", 0.99)]))
+    with pytest.raises(RuntimeError, match=r"selftest failed \(v2\).*'CCO'"):
+        ocsr(v2=v2).selftest()
+    assert len(v2.calls) == 1
+
+
+def test_selftest_names_the_v3_model_when_it_fails() -> None:
+    with pytest.raises(RuntimeError, match=r"selftest failed \(v3\)"):
+        ocsr(FakePredictor(("CCO", [("C", 0.9), ("C", 0.9), ("O", 0.9)]))).selftest()
+
+
 def test_selftest_fails_on_an_empty_answer() -> None:
     with pytest.raises(RuntimeError, match="selftest failed"):
-        OcsrModel(FakePredictor(("", []))).selftest()
+        ocsr(FakePredictor(("", []))).selftest()
 
 
 def test_selftest_fails_when_the_model_refuses_the_embedded_structure() -> None:
     # A selftest answer that is cut off at the token limit is a failed selftest, not a 422.
     fake = FakePredictor(cut_off())
     with pytest.raises(RuntimeError, match="selftest failed.*no complete structure"):
-        OcsrModel(fake).selftest()
+        ocsr(fake).selftest()
 
 
 def test_selftest_does_not_swallow_a_crash_in_the_model() -> None:
     with pytest.raises(OSError, match="weights"):
-        OcsrModel(FakePredictor(error=OSError("weights gone"))).selftest()
+        ocsr(FakePredictor(error=OSError("weights gone"))).selftest()
 
 
 class Clock:
@@ -705,7 +900,7 @@ CUT_OFF = cut_off()  # a decode cut off at the token limit
 def passed_model(clock: Clock, **options: float) -> tuple[OcsrModel, FakePredictor]:
     """A model whose real selftest passed just now; the fake's call log and `entered` are clear."""
     fake = FakePredictor()
-    model = OcsrModel(fake, clock=clock, **options)
+    model = ocsr(fake, clock=clock, **options)
     model.selftest()
     assert len(fake.calls) == 1
     fake.calls.clear()
@@ -732,10 +927,10 @@ def test_the_model_keeps_its_own_readiness_window_whatever_the_skeleton_does(
 
 
 def test_the_readiness_timings_are_pinned() -> None:
-    model = OcsrModel(FakePredictor())
+    model = ocsr(FakePredictor())
     assert model.ready_window == 30.0  # a completed decode keeps the model ready this long
     assert model.pass_interval == 300.0  # a real selftest pass is needed at least this often
-    assert model.hang_after == 90.0  # above the 55 s a decode at the token limit takes
+    assert model.hang_after == 90.0  # above the ~50 s of a v3 decode at the token limit
     assert model.lock_wait == 25.0  # below the 35 s the container's healthcheck allows
 
 
@@ -747,7 +942,7 @@ def test_a_failed_selftest_does_not_make_the_next_probe_ready() -> None:
     # was recorded as a completed decode before its answer was checked. The healthcheck probes
     # every 5 s, so that was enough to turn an unready container healthy.
     fake = FakePredictor(WRONG)
-    model = OcsrModel(fake, clock=Clock())
+    model = ocsr(fake, clock=Clock())
 
     for probe in range(3):
         with pytest.raises(RuntimeError, match="selftest failed"):
@@ -759,7 +954,7 @@ def test_a_request_that_completes_on_a_model_that_never_passed_is_not_ready() ->
     # Wrong weights still answer requests (with the wrong structure). A completed request must not
     # stand in for the first real selftest.
     fake = FakePredictor(WRONG)
-    model = OcsrModel(fake, clock=Clock())
+    model = ocsr(fake, clock=Clock())
     model.infer(image_bytes(), {})
 
     with pytest.raises(RuntimeError, match="selftest failed"):
@@ -769,7 +964,7 @@ def test_a_request_that_completes_on_a_model_that_never_passed_is_not_ready() ->
 
 def test_a_request_after_a_failed_selftest_does_not_make_the_model_ready() -> None:
     fake = FakePredictor(WRONG)
-    model = OcsrModel(fake, clock=Clock())
+    model = ocsr(fake, clock=Clock())
     with pytest.raises(RuntimeError, match="selftest failed"):
         model.selftest()
     model.infer(image_bytes(), {})  # a request completes within the window
@@ -887,7 +1082,7 @@ def test_selftest_really_runs_when_no_decode_completed_within_the_window() -> No
 
 def test_selftest_runs_on_a_model_that_has_not_decoded_anything_yet() -> None:
     fake = FakePredictor()
-    OcsrModel(fake, clock=Clock()).selftest()
+    ocsr(fake, clock=Clock()).selftest()
     assert len(fake.calls) == 1
 
 
@@ -1042,7 +1237,7 @@ def test_decoding_survives_pillow_raising_odd_errors(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(Image, "open", explode)
     with pytest.raises(ValueError, match="could not decode image"):
-        OcsrModel(FakePredictor()).infer(image_bytes(), {})
+        ocsr(FakePredictor()).infer(image_bytes(), {})
 
 
 def test_math_is_finite_for_float32_extremes() -> None:

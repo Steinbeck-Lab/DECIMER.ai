@@ -1,4 +1,4 @@
-import type { Job } from '../api/contract';
+import type { Job, RecognitionModel } from '../api/contract';
 import {
   initialState,
   type Derived,
@@ -12,6 +12,7 @@ import {
 
 export type Action =
   | { type: 'submit'; sources: SourceFile[]; at: number }
+  | { type: 'modelChosen'; model: RecognitionModel }
   | { type: 'jobCreated'; id: string }
   | { type: 'rejected'; problem: Problem }
   | { type: 'jobUpdated'; job: Job }
@@ -45,6 +46,7 @@ export function reducer(state: State, action: Action): State {
       return {
         ...initialState,
         editorMounted: state.editorMounted,
+        model: state.model,
         phase: 'working',
         sources: action.sources,
         startedAt: action.at,
@@ -55,7 +57,7 @@ export function reducer(state: State, action: Action): State {
 
     case 'rejected':
       // A refused upload leaves the user where they were: the empty screen with a message.
-      return { ...initialState, editorMounted: state.editorMounted, problem: action.problem };
+      return { ...initialState, editorMounted: state.editorMounted, model: state.model, problem: action.problem };
 
     case 'jobUpdated': {
       if (state.jobId !== action.job.id || state.phase !== 'working') return state;
@@ -82,7 +84,10 @@ export function reducer(state: State, action: Action): State {
         : state;
 
     case 'startOver':
-      return { ...initialState, editorMounted: state.editorMounted };
+      return { ...initialState, editorMounted: state.editorMounted, model: state.model };
+
+    case 'modelChosen':
+      return state.phase === 'empty' ? { ...state, model: action.model } : state;
 
     case 'dismissProblem':
       return state.problem ? { ...state, problem: null } : state;

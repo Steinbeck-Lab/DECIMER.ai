@@ -1,38 +1,52 @@
 """The `ocsr` model: reads one chemical structure depiction and returns its SMILES.
 
-`DECIMER` (decimer 2.8.1) imports TensorFlow and nothing else when it is imported; its models are
-downloaded from Zenodo (if they are missing) and loaded by `DECIMER.load_models()`, or by the first
-`predict_SMILES()` if that was not called. (decimer 2.8.0 did all of it, for both the printed-
-structure and the hand-drawn model, as a side effect of `import DECIMER`.) This module therefore
-imports the library only inside `OcsrModel.load()`, after checking that the weights are on disk (the
-service never downloads), and has it load the printed-structure model there and then, so the first
-request does not pay for it and /readyz's selftest finds a loaded model. Importing the service
-module stays fast and the pure logic can be tested with an injected `predict_fn` and no TensorFlow.
+Two models, both from the `decimer` package (3.0) on ONNX Runtime, no TensorFlow:
 
-The service calls `DECIMER.predict_SMILES(array, confidence=True, hand_drawn=False)`. The library
-accepts a numpy array as well as a path, so the request bytes are decoded here (strictly, see
-`_decode`) and handed over as the RGBA array that `Image.open(path).convert("RGBA")` would give;
-no temporary file is written. The hand-drawn model is never loaded (not by `load_models` as called
-here, not by `predict_SMILES(hand_drawn=False)`), and nothing in a request can select it.
+- `v3` (default): DECIMER 3 open (MIT), `DECIMER.predict_SMILES(array)`. It gives no confidence.
+- `v2`: DECIMER 2, printed-structure model (CC BY 4.0),
+  `DECIMER.predict_SMILES(array, model="v2", confidence=True)`. It gives the SMILES of decimer
+  2.8.1 and a confidence per token. The caller chooses it per request with the form field
+  `model=v2` (the per-upload "DECIMER 2" toggle of decimer.ai).
 
-Response of `infer` (always exactly these four keys, all plain Python types):
+`OcsrModel.load()` checks that the weights of both models are on disk (the service never
+downloads) and loads both models there and then, so the first request does not pay for it and
+/readyz's selftest finds them loaded. The library is imported only there: importing the service
+module stays fast and the pure logic can be tested with injected predictors.
 
-    {"smiles": "C1=CC(=CC=C1C2=COC3=CC(=CC=C3C2=O)O)O",
-     "token_confidence": [["C", 0.99...], ["1", 0.99...], ...],
-     "mean_confidence": 0.99...,
-     "incomplete": false}
+The library accepts a numpy array as well as a path, so the request bytes are decoded here
+(strictly, see `_decode`) and handed over as the RGBA array that `Image.open(path).convert("RGBA")`
+would give; no temporary file is written. The hand-drawn models and the non-commercial DECIMER 3
+model (`v3-nc`) are never loaded, and nothing in a request can select them.
 
-- `token_confidence` has one `[token, confidence]` pair per SMILES token, in order. The tokens are
-  the model's own (`Cl` is one token, `C` and `l` are not) and concatenate to exactly `smiles`.
-  The confidence is the decoder's softmax probability of the token it chose, in [0, 1].
-- `mean_confidence` is the arithmetic mean of those confidences. An empty prediction (the model
-  answers "end" at once) is `{"smiles": "", "token_confidence": [], "mean_confidence": 0.0,
-  "incomplete": false}`.
-- `incomplete` is true only when decoding stopped at the model's token limit (302) without an end
-  token: `smiles` is then cut off in the middle, as the earlier Laravel version of decimer.ai
-  returned it, and the caller is told so. The library does not report the confidence of the last
-  token in that case; the pair for it is `[token, 0.0]` ("not reported"), so the tokens still
-  concatenate to `smiles`.
+Response of `infer` (always exactly these seven keys, all plain Python types):
+
+    {"model": "v3",
+     "smiles": "C1=CC(=CC=C1C2=COC3=CC(=CC=C3C2=O)O)O",
+     "token_confidence": null,
+     "mean_confidence": null,
+     "incomplete": false,
+     "molblock": "\n     RDKit          2D\n\n 19 21  0  0  0  0 ...",
+     "coordinate_source": "image"}
+
+- `model` is the model that read the image: "v3" or "v2".
+- `token_confidence` and `mean_confidence` are null for `v3` (DECIMER 3 has no confidence). For
+  `v2`, `token_confidence` has one `[token, confidence]` pair per SMILES token, in order. The
+  tokens are the model's own (`Cl` is one token, `C` and `l` are not) and concatenate to exactly
+  `smiles`. The confidence is the decoder's softmax probability of the token it chose, in [0, 1];
+  `mean_confidence` is their arithmetic mean. An empty `v2` prediction (the model answers "end" at
+  once) has `"token_confidence": []` and `"mean_confidence": 0.0`.
+- `molblock` and `coordinate_source` (v3 only; null for v2 and when RDKit cannot read the
+  prediction): the structure as a V2000 MOL block with the atom positions the model read from the
+  image (`predict_SMILES(..., coordinates=True)`; the SMILES is the same as without it).
+  `coordinate_source` says where the positions came from: "image" (every atom), "image +
+  generated" (the atoms that pass the library's geometry checks, the scaffold, from the image and
+  the rest laid out by RDKit around them) or "generated" (all laid out by RDKit). The atoms of the
+  MOL block are in the order of the atoms of `smiles`.
+- `incomplete` is true only when decoding stopped at the model's token limit without an end
+  token (v3: 512 tokens, v2: 302): `smiles` is then cut off in the middle, as the earlier Laravel
+  version of decimer.ai returned it, and the caller is told so. The library says so with a
+  warning, which `_real_predict_fns` turns into the flag. A cut-off v2 answer has a confidence
+  for every token too (decimer 2.8.1 left out the last one).
 """
 
 from __future__ import annotations
@@ -44,10 +58,11 @@ import math
 import os
 import threading
 import time
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from importlib import resources
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pystow
@@ -57,16 +72,37 @@ from PIL import Image
 log = logging.getLogger("decimer_ocsr")
 
 Array = NDArray[np.uint8]
-# (smiles, [(token, confidence), ...]), as `DECIMER.predict_SMILES(..., confidence=True)` returns.
-Prediction = tuple[str, Sequence[tuple[str, float]]]
+Pairs = Sequence[tuple[str, float]]
+
+
+class Prediction(NamedTuple):
+    """What a predictor returns."""
+
+    smiles: str
+    # [(token, confidence), ...] as `DECIMER.predict_SMILES(..., confidence=True)` returns it
+    # (v2), or None (v3: no confidence).
+    pairs: Pairs | None
+    # True when the library warned that the decode stopped at the token limit.
+    cut_off: bool
+    # v3 only (`coordinates=True`): a V2000 MOL block with the atom positions read from the image
+    # (None when RDKit cannot read the prediction), and where they came from: "image", "image +
+    # generated" (the scaffold from the image, the rest laid out by RDKit) or "generated".
+    molblock: str | None = None
+    coordinate_source: str | None = None
+
+
 PredictFn = Callable[[Array], Prediction]
+
+# The models a request can ask for with the form field `model`; the first is the default.
+MODELS = ("v3", "v2")
+DEFAULT_MODEL = MODELS[0]
 
 # Largest image that is decoded, checked from the header before any pixel is read (README "Memory"
 # has the measurements). Crops from `seg` are a few hundred pixels on a side; the single-image
 # fallback can send a whole upload.
 #  - MAX_PIXELS: A3 at 300 DPI is 17.4 Mpx. A rendered page of this size costs 0.3 to 0.45 GB on
-#    top of the resident model; a 50 Mpx one (the API's upload cap) costs 0.9 GB. DECIMER reads a
-#    512 x 512 thumbnail, so the worker can downscale a larger single image without losing any.
+#    top of the resident model; a 50 Mpx one (the API's upload cap) costs 0.9 GB. Both models read
+#    a 512 x 512 thumbnail, so the worker can downscale a larger single image without losing any.
 #  - MAX_SIDE: DECIMER pads the image to a square of 1.2 x its longest side before it shrinks it, so
 #    memory follows the square of the longest side, not the pixel count: a 100,000 x 100 strip is
 #    only 10 Mpx but would need a 120,000 x 120,000 canvas (14 GB). 8192 px (a 48 Mpx phone photo
@@ -87,31 +123,53 @@ SUPPORTED_MODES = frozenset({"1", "L", "LA", "P", "PA", "RGB", "RGBA", "CMYK", "
 
 # --- weights --------------------------------------------------------------------------------
 
-# `DECIMER.decimer.model_urls["DECIMER"]` in decimer 2.8.1 (a slow test checks the installed library
-# still has it). The library keeps the URL it downloaded from in `<model dir>/.model_url` and
-# downloads again, after deleting the directory, when the file says something else. Only the
-# printed-structure model is listed: the library does not look at the hand-drawn directory unless
-# `hand_drawn=True` is asked for, which this service never does (the image still carries those
-# weights, so that a hand-drawn option stays possible, but nothing checks or reads them).
-MODEL_URLS = {
-    "DECIMER_model": "https://zenodo.org/record/8300489/files/models.zip",
-}
-
-# What `DECIMER.load_models(printed=True, hand_drawn=False)` reads: the printed-structure SavedModel
-# and its tokenizer (which decodes the output of either model).
+# The model folders the service loads and what the library reads from them: `ModelSpec.files` of
+# `V3_MODEL_SPEC` and `V2_MODEL_SPECS["DECIMER"]` in decimer 3.0.0 (a slow test checks the installed
+# library still says so). Listed here, not asked of the library, so that the check runs before the
+# library is imported. The hand-drawn and v3-nc folders are never read.
 REQUIRED_FILES = {
-    "DECIMER_model": (
-        "saved_model.pb",
-        "assets/tokenizer_SMILES.pkl",
-        "variables/variables.index",
-        "variables/variables.data-00000-of-00001",
+    "decimer_v3_onnx": (
+        "encoder.onnx",
+        "encoder.onnx.data",
+        "step.onnx",
+        "step.onnx.data",
+        "decimer3.json",
+    ),
+    "decimer_v2_printed_onnx": (
+        "encoder.onnx",
+        "decoder_init.onnx",
+        "decoder_step.onnx",
+        "tokenizer.json",
     ),
 }
 
+# Without DECIMER_MODEL_DIR, the library keeps "<url>\n<sha256>\n" of the zip it unpacked in
+# `<folder>/.decimer_source` and downloads again (after deleting the folder) when it names another
+# zip. These are the zips of decimer 3.0.0 (the slow test checks them too).
+MODEL_SOURCES = {
+    "decimer_v3_onnx": (
+        "https://zenodo.org/records/25454666/files/decimer_v3_onnx.zip?download=1",
+        "a2f41d2c36d32ac319f400c92f7e4e4a13bf8293cd80f5f061acd68fd3d0a33f",
+    ),
+    "decimer_v2_printed_onnx": (
+        "https://zenodo.org/records/25454666/files/decimer_v2_printed_onnx.zip?download=1",
+        "870869f82790fd94cb7d5949814042519092e76f8769d171736c3172b589c6c4",
+    ),
+}
+MARKER = ".decimer_source"
+
 
 def weights_dir() -> Path:
-    """Where decimer 2.8.1 looks for (and, if missing, downloads) its weights."""
-    return pystow.join("DECIMER-V2", ensure_exists=False)
+    """Where the library looks for the model folders.
+
+    `DECIMER_MODEL_DIR` (set in the image): the folders are used as they are and the library never
+    downloads; a missing file is an error. Without it, the library's pystow folder
+    (`$PYSTOW_HOME/DECIMER-V3`, default ~/.data/DECIMER-V3), where it downloads what is missing.
+    """
+    override = os.environ.get("DECIMER_MODEL_DIR")
+    if override:
+        return Path(override)
+    return pystow.join("DECIMER-V3", ensure_exists=False)
 
 
 def _weight_problems(root: Path) -> list[str]:
@@ -120,53 +178,89 @@ def _weight_problems(root: Path) -> list[str]:
         for name in files:
             if not (root / directory / name).is_file():
                 problems.append(f"missing: {root / directory / name}")
-        marker = root / directory / ".model_url"
-        if marker.is_file() and marker.read_text().strip() != MODEL_URLS[directory]:
+        marker = root / directory / MARKER
+        url, sha256 = MODEL_SOURCES[directory]
+        if (
+            not os.environ.get("DECIMER_MODEL_DIR")
+            and marker.is_file()
+            and marker.read_text() != f"{url}\n{sha256}\n"
+        ):
             problems.append(
-                f"{marker} names another download URL than decimer 2.8.1 expects "
-                f"({MODEL_URLS[directory]}), so the library would delete the model and download it"
+                f"{marker} names another model zip than decimer 3.0.0 expects ({url}), so the "
+                "library would delete the model and download it"
             )
     return problems
 
 
 def _require_weights() -> None:
-    """Refuse to start without the weights: loading the models would download 300 MB."""
+    """Refuse to start without the weights: loading the models would download 1 GB."""
     root = weights_dir()
     problems = _weight_problems(root)
     if not problems:
         return
-    if os.environ.get("OCSR_ALLOW_WEIGHT_DOWNLOAD") == "1":
+    if os.environ.get("OCSR_ALLOW_WEIGHT_DOWNLOAD") == "1" and not os.environ.get(
+        "DECIMER_MODEL_DIR"
+    ):
         log.warning("weights not usable, letting DECIMER download them: %s", "; ".join(problems))
         return
     raise RuntimeError(
-        f"DECIMER weights not found in {root} ({'; '.join(problems)}). Put DECIMER_model/ there "
-        "(the directory comes from PYSTOW_HOME, default ~/.data), or set "
-        "OCSR_ALLOW_WEIGHT_DOWNLOAD=1 to let DECIMER download it from Zenodo."
+        f"DECIMER weights not found in {root} ({'; '.join(problems)}). Put "
+        f"{' and '.join(REQUIRED_FILES)} there (DECIMER_MODEL_DIR, or PYSTOW_HOME/DECIMER-V3 "
+        "without it), or leave DECIMER_MODEL_DIR unset and set OCSR_ALLOW_WEIGHT_DOWNLOAD=1 to let "
+        "DECIMER download them from Zenodo."
     )
 
 
-def _real_predict_fn() -> PredictFn:
+# The start of the UserWarning the library gives when a decode stops at the token limit.
+CUT_OFF_WARNING = "The prediction reached the maximum output length of the model"
+
+
+def _cut_off(caught: Sequence[warnings.WarningMessage]) -> bool:
+    return any(
+        issubclass(w.category, UserWarning) and str(w.message).startswith(CUT_OFF_WARNING)
+        for w in caught
+    )
+
+
+def _real_predict_fns() -> tuple[PredictFn, PredictFn]:
     # The library prints download progress and paths while it loads.
     printed = io.StringIO()
     try:
         with contextlib.redirect_stdout(printed):
             from DECIMER import load_models, predict_SMILES
 
-            # Now, not at the first request: the tokenizer and the printed-structure model (about
-            # 2 GB resident and 20 to 30 s). The hand-drawn model is not loaded and no request
-            # can ask for it.
-            load_models(printed=True, hand_drawn=False)
+            # Now, not at the first request: DECIMER 3 (printed=True) and the DECIMER 2
+            # printed-structure model (v2=True). No hand-drawn model, no v3-nc.
+            load_models(printed=True, hand_drawn=False, v2=True)
     finally:
-        # Also when this raises: a failed download or a corrupt file is explained by what the
-        # library printed just before.
+        # Also when this raises: a failed load is explained by what the library printed.
         if printed.getvalue().strip():
             log.info("DECIMER printed: %s", printed.getvalue().strip())
 
-    def predict(array: Array) -> Prediction:
-        smiles, pairs = predict_SMILES(array, confidence=True, hand_drawn=False)
-        return smiles, pairs
+    # The library reports a cut-off decode only as a UserWarning (both models). The caller holds
+    # the model lock, so no other prediction runs while the warnings are recorded. The
+    # DeprecationWarning of confidence=True (DECIMER 3 has no confidence) is recorded and dropped.
+    def predict_v3(array: Array) -> Prediction:
+        # coordinates=True: the same SMILES as without it, plus the atom positions the model read
+        # from the image (a coordinate block decoded after the SMILES).
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            result = predict_SMILES(array, model="v3", coordinates=True)
+        return Prediction(
+            result.smiles,
+            None,
+            _cut_off(caught),
+            result.molblock,
+            result.coordinate_source,
+        )
 
-    return predict
+    def predict_v2(array: Array) -> Prediction:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            smiles, pairs = predict_SMILES(array, model="v2", confidence=True)
+        return Prediction(smiles, pairs, _cut_off(caught))
+
+    return predict_v3, predict_v2
 
 
 # --- decoding -------------------------------------------------------------------------------
@@ -211,8 +305,9 @@ def selftest_png() -> bytes:
 
 
 # `selftest.png` is daidzein, the crop of golden-set label 11 (a PubChem-confirmed structure) as the
-# segmentation cuts it out: RGBA, 434 x 198. SELFTEST_SMILES is what decimer 2.8.1 reads from it
-# (all 37 tokens at 0.92 or better); a test checks with RDKit that it is daidzein.
+# segmentation cuts it out: RGBA, 434 x 198. SELFTEST_SMILES is what both models read from it, as
+# the same string: DECIMER 3, and DECIMER 2 (decimer 2.8.1 and the ONNX model of decimer 3.0; all
+# 37 tokens at 0.92 or better). A test checks with RDKit that it is daidzein.
 SELFTEST_SMILES = "C1=CC(=CC=C1C2=COC3=CC(=CC=C3C2=O)O)O"
 SELFTEST_INCHIKEY = "ZQSIJRDFPHDXIC-UHFFFAOYSA-N"
 
@@ -234,30 +329,53 @@ SPECIAL_TOKENS = frozenset(
 # raises (such a prediction is returned, flagged `incomplete`). The selftest still refuses it.
 TOKEN_LIMIT_DETAIL = f"{NO_STRUCTURE}: too long or not a structure"
 
-# The model decodes at most this many tokens (`assets/max_length.pkl`; README "The token limit"). A
-# decode that reaches it without an end token has all of them in `smiles` and, because decimer
-# 2.8.1 cuts `[1:-1]` of the confidence array, the confidences of all but the last: one fewer.
-TOKEN_LIMIT = 302
-
-# The vocabulary has 156 entries: 57 single characters, the four special tokens and these 95
-# element symbols of two letters (a slow test compares them with the library's tokenizer). Every
-# other token is one character, so a text is one token if it is one character or one of these.
-MULTI_CHAR_TOKENS = frozenset(
-    {
-        "Ac", "Ag", "Al", "Am", "Ar", "As", "At", "Au", "Ba", "Be", "Bh", "Bi", "Bk", "Br", "Ca",
-        "Cd", "Ce", "Cf", "Cl", "Cm", "Co", "Cr", "Cs", "Cu", "Db", "Dy", "Er", "Es", "Eu", "Fe",
-        "Fm", "Fr", "Ga", "Gd", "Ge", "He", "Hf", "Hg", "Ho", "Hs", "In", "Ir", "Kr", "La", "Li",
-        "Lr", "Lu", "Md", "Mg", "Mn", "Mo", "Mt", "Na", "Nb", "Nd", "Ne", "Ni", "No", "Np", "Os",
-        "Pa", "Pb", "Pd", "Pm", "Po", "Pr", "Pt", "Pu", "Ra", "Rb", "Re", "Rf", "Rh", "Rn", "Ru",
-        "Sb", "Sc", "Se", "Sg", "Si", "Sm", "Sn", "Sr", "Ta", "Tb", "Tc", "Te", "Th", "Ti", "Tl",
-        "Tm", "Xe", "Yb", "Zn", "Zr",
-    }
-)  # fmt: skip
+# The models decode at most this many tokens: v2 302 (`assets/max_length.pkl`), v3 512
+# (`max_decode_steps`). A decode that reaches the limit without an end token is cut off: the library
+# says so with a warning, and the answer is flagged `incomplete` (README "The token limit").
+TOKEN_LIMITS = {"v3": 512, "v2": 302}
 
 
-def _result(smiles: object, pairs: Sequence[tuple[str, float]]) -> dict[str, Any]:
+# What `coordinate_source` can be (DecimerResult.coordinate_source of decimer 3.0).
+COORDINATE_SOURCES = frozenset({"image", "image + generated", "generated"})
+
+
+def _result(model: str, answer: Prediction) -> dict[str, Any]:
+    smiles, pairs, cut_off, molblock, source = Prediction(*answer)
     if not isinstance(smiles, str):
         raise RuntimeError(f"DECIMER returned a {type(smiles).__name__} instead of a SMILES string")
+    if not isinstance(cut_off, bool):
+        raise RuntimeError(f"the {model} predictor returned no cut-off flag")
+    if model == "v3":
+        if pairs is not None:
+            raise RuntimeError("the v3 predictor returned confidences; DECIMER 3 has none")
+        if (molblock is None) != (source is None) or (
+            source is not None and source not in COORDINATE_SOURCES
+        ):
+            raise RuntimeError(f"the v3 predictor returned a coordinate source of {source!r}")
+        if molblock is not None and not isinstance(molblock, str):
+            raise RuntimeError("the v3 predictor returned a MOL block that is not text")
+        token_confidence, mean = None, None
+    else:
+        token_confidence, mean = _confidences(model, smiles, pairs, molblock)
+    return {
+        "model": model,
+        "smiles": smiles,
+        "token_confidence": token_confidence,
+        "mean_confidence": mean,
+        "incomplete": cut_off,
+        "molblock": molblock,
+        "coordinate_source": source,
+    }
+
+
+def _confidences(
+    model: str, smiles: str, pairs: Pairs | None, molblock: str | None
+) -> tuple[list[list[str | float]], float]:
+    """The v2 token confidences, checked, and their mean."""
+    if molblock is not None:
+        raise RuntimeError("the v2 predictor returned a MOL block; DECIMER 2 has no coordinates")
+    if pairs is None:
+        raise RuntimeError("the v2 predictor returned no token confidences")
     tokens = [str(token) for token, _ in pairs]
     confidences = [float(confidence) for _, confidence in pairs]  # numpy float32 -> float
     if not all(math.isfinite(c) for c in confidences):
@@ -267,38 +385,14 @@ def _result(smiles: object, pairs: Sequence[tuple[str, float]]) -> dict[str, Any
             # Before the check below: the library deletes "<start>" and "<end>" from the SMILES
             # but not from the pairs, so such a token also makes them differ.
             raise ValueError(f"{NO_STRUCTURE}: the model wrote a special token ({token})")
-    joined = "".join(tokens)
-    incomplete = joined != smiles
-    if incomplete:
-        if not smiles.startswith(joined):
-            raise RuntimeError(f"tokens do not add up to the SMILES {smiles!r}")
-        # decimer 2.8.1 drops the last token's confidence when decoding stops at the model's
-        # token limit (302) without an end token, so the pairs are the SMILES minus its last
-        # token. Such a SMILES is cut off in the middle: no structure was read to the end. The
-        # earlier Laravel version of decimer.ai kept it and let CDK and RDKit judge it, so it is
-        # returned, flagged `incomplete`, with the dropped token put back at confidence 0.0 (not
-        # reported) so that the tokens still concatenate to the SMILES.
-        last = smiles[len(joined) :]
-        if last in SPECIAL_TOKENS:  # the token the pairs lack is not checked above
-            raise ValueError(f"{NO_STRUCTURE}: the model wrote a special token ({last})")
-        # Only exactly that case is flagged. Anything else that is a prefix (more than one token
-        # missing, or fewer confidences than the limit allows) means the library changed.
-        if len(pairs) != TOKEN_LIMIT - 1:
-            raise RuntimeError(
-                f"DECIMER returned {len(pairs)} confidences for a SMILES that is longer than "
-                f"they are; a decode cut off at the token limit has {TOKEN_LIMIT - 1}"
-            )
-        if len(last) != 1 and last not in MULTI_CHAR_TOKENS:
-            raise RuntimeError(f"the cut-off SMILES ends in {last!r}, which is not one token")
-        tokens.append(last)
-        confidences.append(0.0)
+    if "".join(tokens) != smiles:
+        # decimer 3.0 returns a confidence for every token, also for a decode cut off at the
+        # token limit (decimer 2.8.1 dropped the last one there). Anything else means the library
+        # changed: the client highlights tokens inside the SMILES, which only works if the tokens
+        # are the SMILES.
+        raise RuntimeError(f"tokens do not add up to the SMILES {smiles!r}")
     mean = math.fsum(confidences) / len(confidences) if confidences else 0.0
-    return {
-        "smiles": smiles,
-        "token_confidence": [[t, c] for t, c in zip(tokens, confidences, strict=True)],
-        "mean_confidence": mean,
-        "incomplete": incomplete,
-    }
+    return [[t, c] for t, c in zip(tokens, confidences, strict=True)], mean
 
 
 # How long a passed selftest or a completed request keeps the model "ready" for the next probes.
@@ -310,15 +404,20 @@ class OcsrModel:
 
     def __init__(
         self,
-        predict_fn: PredictFn | None = None,
         *,
+        v3_fn: PredictFn | None = None,
+        v2_fn: PredictFn | None = None,
         ready_window: float = READY_WINDOW,
         pass_interval: float = 300.0,
         hang_after: float = 90.0,
         lock_wait: float = 25.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._predict_fn = predict_fn
+        # Both or neither: `load()` fills in the real ones when none was injected.
+        if (v3_fn is None) != (v2_fn is None):
+            raise ValueError("inject both predictors (v3_fn and v2_fn) or neither")
+        self._v3_fn = v3_fn
+        self._v2_fn = v2_fn
         # /readyz runs the selftest outside the /infer gate, so it can overlap a request.
         self._lock = threading.Lock()
         # How long a passed selftest or a completed request keeps the model "ready". The model's
@@ -329,8 +428,9 @@ class OcsrModel:
         # `selftest()`, completed requests (which the skeleton would count as a pass) cannot stand
         # in for it for longer than this.
         self.pass_interval = pass_interval
-        # A decode running longer than this is hung: the longest legitimate one (at the token
-        # limit) takes 38 to 55 s.
+        # A decode running longer than this is hung. The longest legitimate one is v3 at its
+        # token limit: 512 tokens, decoded twice (hybrid rule C reads a cut-off text again from a
+        # second preprocessing), 24 s each with 2 threads, so about 50 s (README "Memory").
         self.hang_after = hang_after
         # How long an overdue selftest waits for a busy model; the container's healthcheck allows
         # 35 s per probe.
@@ -341,9 +441,9 @@ class OcsrModel:
         self._decode_started: float | None = None  # set while a decode (any) is running
 
     def load(self) -> None:
-        if self._predict_fn is None:
+        if self._v3_fn is None:
             _require_weights()
-            self._predict_fn = _real_predict_fn()
+            self._v3_fn, self._v2_fn = _real_predict_fns()
 
     def selftest(self) -> None:
         # /readyz must not queue behind a decode: one that ends at the token limit holds the model
@@ -379,31 +479,35 @@ class OcsrModel:
             fresh = max(self._last_pass, self._last_request_done)
             if now - self._last_pass <= self.pass_interval and now - fresh <= self.ready_window:
                 return
-            smiles, pairs = self._call(_to_array(_decode(selftest_png())), is_request=False)
+            array = _to_array(_decode(selftest_png()))
+            answers = {model: self._call(model, array, is_request=False) for model in MODELS}
         finally:
             self._lock.release()
-        # The answer is checked, not just that the model runs: wrong weights or a broken tokenizer
-        # would otherwise stay "ready" while returning nonsense. Exact string, not canonical form:
-        # decoding is greedy and deterministic, and a change of library or TensorFlow that alters
-        # it has to be noticed (and go through the golden-set check) anyway.
-        try:
-            result = _result(smiles, pairs)
-        except ValueError as exc:
-            raise RuntimeError(
-                f"selftest failed: the embedded structure was refused: {exc}"
-            ) from exc
-        if result["incomplete"]:
-            # Strict, unlike a request: a model that cannot finish the embedded structure
-            # is not ready, and a cut-off answer is never "the right one".
-            raise RuntimeError(
-                f"selftest failed: the embedded structure was refused: {TOKEN_LIMIT_DETAIL}"
-            )
-        got = result["smiles"]
-        if got != SELFTEST_SMILES:
-            raise RuntimeError(
-                f"selftest failed: the embedded structure was read as {got!r}, "
-                f"expected {SELFTEST_SMILES!r}"
-            )
+        # The answers are checked, not just that the models run: wrong weights or a broken
+        # tokenizer would otherwise stay "ready" while returning nonsense. Both models are checked
+        # (a request may ask for either). Exact string, not canonical form: decoding is greedy and
+        # deterministic, and a change of library or runtime that alters it has to be noticed (and
+        # go through the golden-set check) anyway.
+        for model, answer in answers.items():
+            try:
+                result = _result(model, answer)
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"selftest failed ({model}): the embedded structure was refused: {exc}"
+                ) from exc
+            if result["incomplete"]:
+                # Strict, unlike a request: a model that cannot finish the embedded structure
+                # is not ready, and a cut-off answer is never "the right one".
+                raise RuntimeError(
+                    f"selftest failed ({model}): the embedded structure was refused: "
+                    f"{TOKEN_LIMIT_DETAIL}"
+                )
+            got = result["smiles"]
+            if got != SELFTEST_SMILES:
+                raise RuntimeError(
+                    f"selftest failed ({model}): the embedded structure was read as {got!r}, "
+                    f"expected {SELFTEST_SMILES!r}"
+                )
         self._last_pass = self._clock()
 
     def _raise_if_hung(self) -> None:
@@ -418,29 +522,34 @@ class OcsrModel:
             )
 
     def infer(self, image: bytes, params: Mapping[str, str]) -> dict[str, Any]:
+        model = params.get("model", DEFAULT_MODEL)
+        if model not in MODELS:
+            # A 422 like any other bad input; checked before the image is decoded.
+            raise ValueError(f"unknown model {model!r}: one of {', '.join(MODELS)}")
         array = _to_array(_decode(image))
         with self._lock:
-            smiles, pairs = self._call(array, is_request=True)
-        result = _result(smiles, pairs)
+            answer = self._call(model, array, is_request=True)
+        result = _result(model, answer)
         if result["incomplete"]:
             # The count only: what the model wrote is the caller's data and stays out of the log.
             log.info(
-                "decode stopped at the token limit: %d tokens, returned flagged incomplete",
-                len(result["token_confidence"]),
+                "decode stopped at the token limit (%s): %d characters, flagged incomplete",
+                model,
+                len(result["smiles"]),
             )
         return result
 
-    def _call(self, array: Array, *, is_request: bool) -> Prediction:
-        """Run the predictor; the caller holds the lock.
+    def _call(self, model: str, array: Array, *, is_request: bool) -> Prediction:
+        """Run the predictor of `model`; the caller holds the lock.
 
         Only a decode for a request counts as "a request completed" (and only when the predictor
         returns, whatever the answer is worth): the selftest's own decode is judged by its answer.
         """
-        if self._predict_fn is None:
+        if self._v3_fn is None or self._v2_fn is None:
             raise RuntimeError("model not loaded; call load() first")
         self._decode_started = self._clock()
         try:
-            answer = self._predict_fn(array)
+            answer = self._v3_fn(array) if model == "v3" else self._v2_fn(array)
         except ValueError as exc:
             # create_app maps ValueError to 422 (bad input); a failure inside the library is ours.
             raise RuntimeError(f"recognition failed: {exc}") from exc

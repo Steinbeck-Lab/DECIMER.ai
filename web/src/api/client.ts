@@ -1,4 +1,5 @@
 import type {
+  RecognitionModel,
   CreateJobResponse,
   ExportRequest,
   ExportResponse,
@@ -14,7 +15,7 @@ export interface ApiClient {
   /** How often the app polls `getJob`, in ms (2000 for the real API). */
   readonly pollIntervalMs: number;
   /** `POST /api/jobs`: one PDF, or one or more images. */
-  createJob(files: File[], signal?: AbortSignal): Promise<CreateJobResponse>;
+  createJob(files: File[], model: RecognitionModel, signal?: AbortSignal): Promise<CreateJobResponse>;
   /** `GET /api/jobs/{id}` */
   getJob(id: string, signal?: AbortSignal): Promise<Job>;
   /**

@@ -1,6 +1,6 @@
 // All user-facing text lives here (English only, one module).
 import { LIMITS } from './api/contract';
-import type { ApiErrorCode, StageName } from './api/contract';
+import type { ApiErrorCode, RecognitionModel, StageName } from './api/contract';
 import type { Status } from './state/model';
 
 const plural = (n: number, one: string, other: string) => (n === 1 ? one : other);
@@ -80,6 +80,9 @@ export const strings = {
     confirmNewGo: 'Start new upload',
   },
 
+  /** The small banner between the tagline and the drop zone. */
+  release: { tag: 'New', text: 'DECIMER V3 model series now available!' },
+
   upload: {
     title: 'Drop a PDF or image',
     /** "or paste ⌘V" on a Mac, "or paste Ctrl+V" elsewhere; pasting an image starts the job at once. */
@@ -101,6 +104,11 @@ export const strings = {
     sizeLimitLine: `≤ ${LIMITS.maxUploadBytes / 1024 / 1024} MB`,
     /** The one quiet line under the drop zone. */
     quietLine: `${LIMITS.maxPages} pages · ${LIMITS.maxStructures} structures · files deleted after one hour`,
+    /** The switch under the drop zone: which model reads the next upload. Off is DECIMER 3, the default. */
+    model: {
+      label: 'Use DECIMER 2',
+      hint: 'The earlier model. DECIMER 3 is the default.',
+    },
     errorFormat: (names: string[]) =>
       names.length === 1
         ? `${names[0]} is not a supported file. Use PDF, PNG, JPG, WebP or HEIC.`
@@ -204,6 +212,8 @@ export const strings = {
 
   results: {
     title: 'Structures',
+    /** Under the counts: the model that read the structures of this job. */
+    readBy: (model: RecognitionModel) => `Read by DECIMER ${model === 'v2' ? '2' : '3'}`,
     /** What the document tile calls an upload that has no file name (an image pasted from the clipboard). */
     pastedSource: 'Pasted image',
     moreSources: (name: string, more: number) => `${name} and ${more} more`,

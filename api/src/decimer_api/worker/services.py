@@ -52,11 +52,12 @@ import math
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
-from typing import Any
+from typing import Any, Self
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from ..models import CoordinateSource, RecognitionModel
 from .errors import (
     ServiceFailed,
     ServiceRejected,
@@ -151,22 +152,51 @@ class ClsAnswer(_Answer):
     score: float
 
 
+# What chem (CDK) and ocsr (DECIMER 3) may send as a V2000 molblock (chem's own cap is
+# MAX_MOLFILE_BYTES; a 300-atom one is 28 KB).
+MOLFILE_MAX_CHARS = 256 * 1024
+
+
 class OcsrAnswer(_Answer):
+    model: RecognitionModel = Field(
+        default=RecognitionModel.V2,
+        description="Absent from an ocsr that predates DECIMER 3 (it ran DECIMER 2).",
+    )
     smiles: str
-    mean_confidence: float = Field(description="Clamped to [0, 1] after parsing.")
+    mean_confidence: float | None = Field(
+        description="Clamped to [0, 1] after parsing. Null for DECIMER 3 (no confidence)."
+    )
     incomplete: bool = Field(
         default=False,
         description="ocsr stopped at the model's token limit: `smiles` is cut off. Absent "
         "from an ocsr that predates the flag, which never returned such an answer.",
     )
 
+    molblock: str | None = Field(
+        default=None,
+        max_length=MOLFILE_MAX_CHARS,
+        description="DECIMER 3: a MOL block with the atom positions read from the image.",
+    )
+    coordinate_source: CoordinateSource | None = None
+
+    @model_validator(mode="after")
+    def _fits_the_model(self) -> Self:
+        # The contract of ocsr: DECIMER 3 gives no confidence, DECIMER 2 no coordinates.
+        if self.model is RecognitionModel.V3 and self.mean_confidence is not None:
+            raise ValueError("a DECIMER 3 answer has no confidence")
+        if self.model is RecognitionModel.V2 and self.molblock is not None:
+            raise ValueError("a DECIMER 2 answer has no MOL block")
+        return self
+
     @field_validator("mean_confidence")
     @classmethod
-    def _clamp(cls, value: float) -> float:
+    def _clamp(cls, value: float | None) -> float | None:
+        if value is None:
+            return None
         return 0.0 if math.isnan(value) else min(1.0, max(0.0, value))
 
     @property
-    def confidence(self) -> float:
+    def confidence(self) -> float | None:
         return self.mean_confidence
 
 
@@ -185,17 +215,13 @@ class NamesAnswer(_Answer):
     results: list[NameAnswer]
 
 
-# What chem may send as a V2000 molblock (its own cap, MAX_MOLFILE_BYTES: a 300-atom one is 28 KB).
-CDK_MOLFILE_MAX_CHARS = 256 * 1024
-
-
 class CdkAnswer(_Answer):
     """One structure's answer from chem's `POST /cdk`: the V2000 molblock CDK wrote for the SMILES,
     or None with a `reason` (`invalid_smiles`, `layout_failed`, `too_large`, `timeout`,
     `engine_error`, `engine_unavailable`). The worker uses `reason` for its warning and does not
     store it."""
 
-    molfile: str | None = Field(default=None, max_length=CDK_MOLFILE_MAX_CHARS)
+    molfile: str | None = Field(default=None, max_length=MOLFILE_MAX_CHARS)
     reason: str | None = Field(default=None, max_length=200)
 
 
@@ -489,15 +515,27 @@ class Services:
         )
         return _parse("cls", ClsAnswer, raw)
 
-    async def recognise(self, png: bytes, *, lease: Lease | None = None) -> OcsrAnswer:
+    async def recognise(
+        self,
+        png: bytes,
+        *,
+        model: RecognitionModel = RecognitionModel.V3,
+        lease: Lease | None = None,
+    ) -> OcsrAnswer:
         raw = await self._caller.post(
             "ocsr",
             "/infer",
             files={"image": ("crop.png", png, "image/png")},
+            data={"model": model.value},
             ticket=self._ticket,
             lease=lease,
         )
-        return _parse("ocsr", OcsrAnswer, raw)
+        answer = _parse("ocsr", OcsrAnswer, raw)
+        if answer.model != model:
+            raise ServiceFailed(
+                "ocsr", f"answered with model {answer.model.value}, asked for {model.value}"
+            )
+        return answer
 
     async def names(self, smiles: list[str]) -> list[NameAnswer]:
         """One answer per SMILES, in order, from a single `POST /names` (at most 20 per call)."""

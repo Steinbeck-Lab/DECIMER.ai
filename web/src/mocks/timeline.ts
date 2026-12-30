@@ -1,4 +1,13 @@
-import { STAGE_ORDER, LIMITS, type Job, type JobWarning, type Result, type Stage, type StageState } from '../api/contract';
+import {
+  STAGE_ORDER,
+  LIMITS,
+  type Job,
+  type JobWarning,
+  type RecognitionModel,
+  type Result,
+  type Stage,
+  type StageState,
+} from '../api/contract';
 import { FIXTURE_PAGE_URL } from './fixtures';
 
 export interface MockJobSpec {
@@ -16,6 +25,8 @@ export interface MockJobSpec {
   expiresAt?: string;
   /** When set the job ends `failed` with this message. */
   failure?: string;
+  /** The model the upload asked for (default DECIMER 3). */
+  model?: RecognitionModel;
 }
 
 /** Steps spent waiting in the queue (positions 2 then 1) before the first stage runs. */
@@ -62,6 +73,7 @@ export function jobAt(spec: MockJobSpec, elapsedMs: number, stepMs: number): Job
   const processed = spec.pdf ? Math.min(spec.pages, LIMITS.maxPages) : spec.pages;
   const base = {
     id: spec.id,
+    model: spec.model ?? 'v3',
     pages: spec.pages,
     truncated: spec.truncated,
     structuresDropped: Math.max(0, spec.structuresFound - spec.results.length),

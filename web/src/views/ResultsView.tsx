@@ -106,6 +106,7 @@ export function ResultsView() {
                 ))}
               </ul>
             </div>
+            <p className="dc-stats__model">{strings.results.readBy(job.model)}</p>
           </div>
           <JobNotices job={job} calm incomplete={cutOff} />
         </div>

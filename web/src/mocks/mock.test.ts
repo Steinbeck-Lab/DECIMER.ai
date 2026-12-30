@@ -119,7 +119,7 @@ test('file names pick the scenario', () => {
 test('a created job can be polled to completion and exported in all three formats, edited molfiles in', async () => {
   let t = 0;
   const api = new MockApiClient({ stepMs: STEP, now: () => t, latencyMs: 0 });
-  const { id } = await api.createJob([new File(['x'], 'a.png', { type: 'image/png' })]);
+  const { id } = await api.createJob([new File(['x'], 'a.png', { type: 'image/png' })], 'v3');
   expect((await api.getJob(id)).status).toBe('queued');
   t = 1000;
   const job = await api.getJob(id);
@@ -145,7 +145,7 @@ test('a created job can be polled to completion and exported in all three format
 test('the cdkonly scenario has one structure that only CDK accepted, and the CSV and SDF say so', async () => {
   let t = 0;
   const api = new MockApiClient({ stepMs: STEP, now: () => t, latencyMs: 0 });
-  const { id } = await api.createJob([new File(['x'], 'cdkonly.png', { type: 'image/png' })]);
+  const { id } = await api.createJob([new File(['x'], 'cdkonly.png', { type: 'image/png' })], 'v3');
   t = 1000;
   const job = await api.getJob(id);
   expect(job.status).toBe('done');
@@ -173,7 +173,7 @@ test('the cdkonly scenario has one structure that only CDK accepted, and the CSV
 test('the incomplete scenario has one structure cut off at the token limit, and the CSV and SDF say so', async () => {
   let t = 0;
   const api = new MockApiClient({ stepMs: STEP, now: () => t, latencyMs: 0 });
-  const { id } = await api.createJob([new File(['x'], 'incomplete.png', { type: 'image/png' })]);
+  const { id } = await api.createJob([new File(['x'], 'incomplete.png', { type: 'image/png' })], 'v3');
   t = 1000;
   const job = await api.getJob(id);
   expect(job.status).toBe('done');
@@ -197,7 +197,7 @@ test('the incomplete scenario has one structure cut off at the token limit, and 
 
 test('the job has the fields of the API model: warnings, createdAt and expiresAt, null where absent', async () => {
   const api = new MockApiClient({ stepMs: STEP, now: () => 1_000_000, latencyMs: 0 });
-  const { id } = await api.createJob([new File(['x'], 'truncated.pdf')]);
+  const { id } = await api.createJob([new File(['x'], 'truncated.pdf')], 'v3');
   const job = await api.getJob(id);
   expect(job.createdAt).toBe(new Date(1_000_000).toISOString());
   expect(Date.parse(job.expiresAt) - Date.parse(job.createdAt)).toBe(60 * 60 * 1000);
@@ -208,14 +208,14 @@ test('the job has the fields of the API model: warnings, createdAt and expiresAt
 
 test('refusals use the API codes and carry the server message', async () => {
   const api = new MockApiClient({ latencyMs: 0 });
-  await expect(api.createJob([new File(['x'], 'corrupt.pdf')])).rejects.toMatchObject({
+  await expect(api.createJob([new File(['x'], 'corrupt.pdf')], 'v3')).rejects.toMatchObject({
     status: 400,
     code: 'corrupt_file',
     serverMessage: expect.stringContaining('corrupt.pdf'),
   });
-  await expect(api.createJob([new File(['x'], 'encrypted.pdf')])).rejects.toMatchObject({ code: 'encrypted_pdf' });
-  await expect(api.createJob([new File(['x'], 'pixels.png')])).rejects.toMatchObject({ code: 'too_many_pixels' });
-  await expect(api.createJob([new File(['x'], 'busy.png')])).rejects.toMatchObject({ status: 429, code: 'rate_limited' });
+  await expect(api.createJob([new File(['x'], 'encrypted.pdf')], 'v3')).rejects.toMatchObject({ code: 'encrypted_pdf' });
+  await expect(api.createJob([new File(['x'], 'pixels.png')], 'v3')).rejects.toMatchObject({ code: 'too_many_pixels' });
+  await expect(api.createJob([new File(['x'], 'busy.png')], 'v3')).rejects.toMatchObject({ status: 429, code: 'rate_limited' });
 });
 
 test('unknown jobs are 404s', async () => {
@@ -232,7 +232,7 @@ test('atomCount reads V2000 and V3000 counts lines', () => {
 
 test('validate: an empty canvas is not a valid structure (no SMILES, no InChIKey), anything else is', async () => {
   const api = new MockApiClient({ stepMs: STEP, now: () => 10_000, latencyMs: 0 });
-  const { id } = await api.createJob([new File(['x'], 'a.png')]);
+  const { id } = await api.createJob([new File(['x'], 'a.png')], 'v3');
   const empty = await api.validate(id, 2, '\n  Ketcher\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n');
   expect(empty).toMatchObject({ valid: false, smiles: '', inchikey: '', name: null });
   const drawn = await api.validate(id, 2, '\n  Ketcher\n\n  6  6  0  0  0  0  0  0  0  0999 V2000\nM  END\n');
@@ -242,7 +242,7 @@ test('validate: an empty canvas is not a valid structure (no SMILES, no InChIKey
 
 test('deleting a job forgets it: it is gone for getJob, validate, export and report, and a second delete is a 404', async () => {
   const api = new MockApiClient({ stepMs: STEP, latencyMs: 0 });
-  const { id } = await api.createJob([new File(['x'], 'paper.png', { type: 'image/png' })]);
+  const { id } = await api.createJob([new File(['x'], 'paper.png', { type: 'image/png' })], 'v3');
   await expect(api.deleteJob(id)).resolves.toBeUndefined();
   await expect(api.getJob(id)).rejects.toMatchObject({ status: 404, code: 'not_found' });
   await expect(api.exportJob(id, { format: 'csv', molfiles: {} })).rejects.toMatchObject({ code: 'not_found' });

@@ -19,7 +19,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from decimer_api.chemistry import analyse_smiles
+from decimer_api.chemistry import analyse_prediction
 from decimer_api.models import Job, JobStatus, Stage, StageName, StageState, initial_stages
 from decimer_api.worker import errors, pipeline
 from decimer_api.worker.overlap import PIPELINE_STAGES, PrefixNumbering, Released, StageTracker
@@ -764,19 +764,19 @@ async def test_no_more_than_four_structures_are_checked_with_rdkit_at_once(
     lock = threading.Lock()
     running = peak = 0
 
-    def slow(smiles: str) -> object:
+    def slow(smiles: str, layout: str | None) -> object:
         nonlocal running, peak
         with lock:
             running += 1
             peak = max(peak, running)
         try:
             time.sleep(0.2)
-            return analyse_smiles(smiles)
+            return analyse_prediction(smiles, layout)
         finally:
             with lock:
                 running -= 1
 
-    monkeypatch.setattr(pipeline, "analyse_smiles", slow)
+    monkeypatch.setattr(pipeline, "analyse_prediction", slow)
     rig = make_rig(backend=FakeBackend(layout={0: 9}))
     job = await rig.run(await rig.pdf_job(1))
     assert job.status is JobStatus.DONE and len(job.results) == 9

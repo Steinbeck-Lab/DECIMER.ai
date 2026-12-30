@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Callable
 import httpx
 import pytest
 
+from decimer_api.models import RecognitionModel
 from decimer_api.worker.errors import (
     ServiceFailed,
     ServiceRejected,
@@ -123,7 +124,8 @@ async def test_confidence_is_clamped_to_zero_one(
             )
         }
     )
-    assert (await build(backend).recognise(PNG)).confidence == expected
+    answer = await build(backend).recognise(PNG, model=RecognitionModel.V2)
+    assert answer.confidence == expected
 
 
 async def test_chem_is_disabled_without_a_url(build: Build) -> None:

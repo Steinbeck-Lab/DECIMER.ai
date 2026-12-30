@@ -12,7 +12,7 @@ test('VITE_API=http selects the HTTP client; a base URL on the page\'s own origi
   expect(api.pollIntervalMs).toBe(2000);
   const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ id: 'x' }), { status: 202 }));
   vi.stubGlobal('fetch', fetchMock);
-  await api.createJob([new File(['x'], 'a.png')]);
+  await api.createJob([new File(['x'], 'a.png')], 'v3');
   expect(fetchMock.mock.calls[0]?.[0]).toBe(`${window.location.origin}/gateway/api/jobs`);
   vi.unstubAllGlobals();
 });

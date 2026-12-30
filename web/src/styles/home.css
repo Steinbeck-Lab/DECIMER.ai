@@ -91,6 +91,81 @@
   text-wrap: balance;
 }
 
+/* The release banner under the tagline (EmptyView.tsx): a small maroon pill, a cream tag, a light that
+   sweeps across it now and then. */
+.dc-release {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  /* up into the hero block's room under the tagline */
+  margin: -44px auto -18px;
+  padding: 5px 16px 5px 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  /* maroon red */
+  background: linear-gradient(135deg, #6e1a26 0%, #8f2433 60%, #a2333c 100%);
+  color: #fbf1e6;
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.2) inset,
+    0 6px 18px -8px rgb(110 26 38 / 0.7);
+  font: 500 0.78rem/1.4 var(--dc-font-mono);
+  letter-spacing: 0.02em;
+  animation: dc-release-in 0.9s var(--dc-ease) both;
+}
+
+.dc-release__tag {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #fbe7d0, #f1cfa8);
+  color: #6e1a26;
+  font-weight: 700;
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.dc-release::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.22) 50%, transparent 70%);
+  transform: translateX(-120%);
+  animation: dc-release-sweep 5s var(--dc-ease) 1.2s infinite;
+  content: '';
+  pointer-events: none;
+}
+
+@keyframes dc-release-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes dc-release-sweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  40%,
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+@media (max-width: 600px) {
+  .dc-release {
+    margin: -44px auto 12px;
+    font-size: 0.7rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-release,
+  .dc-release::after {
+    animation: none;
+  }
+}
+
 /* The drop zone: the pill, and around it the inspection frame (UploadZone.tsx). */
 .dc-upload {
   width: min(774px, 100%);
@@ -496,6 +571,47 @@
 .dc-upload .dc-callout {
   margin-top: 56px;
   text-align: left;
+}
+
+.dc-stats__model {
+  margin: 12px 0 0;
+  font: 400 0.75rem/1.6 var(--dc-font-mono);
+  opacity: 0.8;
+}
+
+.dc-model {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 4px 10px;
+  max-width: 40rem;
+  /* below the drop zone's bottom dimension line and its caption */
+  margin: 72px auto 0;
+  text-align: center;
+  cursor: pointer;
+}
+
+.dc-model__box {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--dc-ink);
+  cursor: pointer;
+}
+
+.dc-model__label {
+  font: 500 0.875rem/1.4 var(--dc-font-mono);
+}
+
+.dc-model__hint {
+  flex-basis: 100%;
+  color: var(--dc-muted);
+  font: 400 0.75rem/1.6 var(--dc-font-mono);
+}
+
+.dc-model + .dc-upload__quiet {
+  margin-top: 24px;
 }
 
 .dc-upload__quiet {

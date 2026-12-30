@@ -20,6 +20,7 @@ const Capture = memo(function Capture() {
 
 const midway = (over: Partial<Job> = {}): Job => ({
   id: 'job-1',
+  model: 'v3',
   status: 'running',
   queuePosition: null,
   stages: STAGE_ORDER.map((name) => ({ name, state: name === 'check' ? 'active' : 'done' })),

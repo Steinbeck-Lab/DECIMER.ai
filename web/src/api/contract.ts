@@ -51,6 +51,9 @@ export type Result = Required<Schemas['ResultView']>;
 
 export type ValidBy = NonNullable<Result['validBy']>;
 
+/** The model that reads a job's structures: `v3` (DECIMER 3, the default) or `v2` (DECIMER 2, with a confidence). */
+export type RecognitionModel = Schemas['RecognitionModel'];
+
 /** `pageUrls` are the rendered pages of the upload (`page-<i>.png` for every processed page), resolved like `cropUrl`. */
 export type Job = Omit<Required<Schemas['JobView']>, 'results'> & { results: Result[] };
 

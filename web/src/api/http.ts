@@ -8,6 +8,7 @@ import {
   type ExportRequest,
   type ExportResponse,
   type Job,
+  type RecognitionModel,
   type ValidateRequest,
   type ValidateResponse,
 } from './contract';
@@ -216,9 +217,10 @@ export class HttpApiClient implements ApiClient {
     });
   }
 
-  async createJob(files: File[], signal?: AbortSignal): Promise<CreateJobResponse> {
+  async createJob(files: File[], model: RecognitionModel, signal?: AbortSignal): Promise<CreateJobResponse> {
     const form = new FormData();
     for (const file of files) form.append('file', file, file.name);
+    form.append('model', model);
     // No Content-Type: the browser writes it, with the multipart boundary.
     const response = await this.send('/api/jobs', { method: 'POST', body: form, signal });
     // A body that is not JSON is no job; one that never arrived is a network error (readBody), and an abort is not swallowed.

@@ -102,7 +102,7 @@ function Reasons({ view }: { view: ResultView }) {
   if (shown.length === 0) return null;
   const text = (reason: ResultView['reasons'][number]) =>
     reason === 'lowConfidence'
-      ? strings.editor.reasons.lowConfidence(Math.round(view.result.confidence * 100))
+      ? strings.editor.reasons.lowConfidence(Math.round((view.result.confidence ?? 0) * 100))
       : strings.editor.reasons[reason];
   return (
     <ul className="dc-reasons">

@@ -3,6 +3,7 @@ import {
   ApiError,
   isTerminal,
   type ExportFormat,
+  type RecognitionModel,
 } from '../api/contract';
 import { saveBlob } from '../download';
 import { strings } from '../strings';
@@ -121,6 +122,11 @@ export class AppController {
 
   // ---- upload and polling -------------------------------------------------
 
+  /** The upload screen's switch: the model the next upload asks for. */
+  chooseModel(model: RecognitionModel): void {
+    this.store.dispatch({ type: 'modelChosen', model });
+  }
+
   /** Called by the drop zone, the file picker and the paste handler. Only the empty screen can start a job. */
   async submit(files: File[]): Promise<void> {
     if (this.store.getState().phase !== 'empty') return;
@@ -135,7 +141,7 @@ export class AppController {
     this.submitAbort = abort;
     this.store.dispatch({ type: 'submit', sources: selection.files.map(toSource), at: this.now() });
     try {
-      const { id } = await this.api.createJob(selection.files, abort.signal);
+      const { id } = await this.api.createJob(selection.files, this.store.getState().model, abort.signal);
       if (generation !== this.generation) return;
       this.store.dispatch({ type: 'jobCreated', id });
       void this.poll(id, generation);

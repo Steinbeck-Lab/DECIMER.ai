@@ -76,7 +76,7 @@ class ApiResult:
     inchikey: str
     valid: bool
     is_structure: bool | None
-    confidence: float
+    confidence: float | None  # None: DECIMER 3, which gives no confidence
     name: str | None
     name_tier: str | None
     name_verified: str | None
@@ -163,6 +163,10 @@ def _object(value: object, what: str) -> dict[str, Any]:
     return value
 
 
+def _optional_float(value: int | float | None) -> float | None:
+    return None if value is None else float(value)
+
+
 def parse_result(raw: object) -> ApiResult:
     d = _object(raw, "a result")
     return ApiResult(
@@ -172,7 +176,7 @@ def parse_result(raw: object) -> ApiResult:
         inchikey=_field(d, "inchikey", (str,), ""),
         valid=_field(d, "valid", (bool,)),
         is_structure=_field(d, "isStructure", (bool, NONE), None),
-        confidence=float(_field(d, "confidence", (int, float))),
+        confidence=_optional_float(_field(d, "confidence", (int, float, NONE), None)),
         name=_field(d, "name", (str, NONE), None),
         name_tier=_field(d, "nameTier", (str, NONE), None),
         name_verified=_field(d, "nameVerified", (str, NONE), None),

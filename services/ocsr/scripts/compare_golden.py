@@ -3,10 +3,12 @@ verdicts of that version ("legacy" below) and this service.
 
 For each crop: whether legacy's SMILES and this service's SMILES give the labelled InChIKey (only
 crops that have a label in golden/labels.csv can be judged), the mean confidence, the time, and
-the SMILES. Ends with totals, load time, per-crop time and process memory.
+the SMILES. Ends with totals, load time, per-crop time and process memory. The mean confidence is
+"-" for DECIMER 3, which gives none.
 
-    TF_NUM_INTRAOP_THREADS=2 TF_NUM_INTEROP_THREADS=1 nice uv run python scripts/compare_golden.py
-    ... scripts/compare_golden.py --all    # all 32 crops, against all 26 labels
+    DECIMER_NUM_THREADS=2 DECIMER_MODEL_DIR=... nice uv run python scripts/compare_golden.py
+    ... scripts/compare_golden.py --all         # all 32 crops, against all 26 labels
+    ... scripts/compare_golden.py --model v2    # DECIMER 2 instead of DECIMER 3 (the default)
 
 Legacy processed only the first 20 crops (it caps a job at 20 structures); with --all the other 12
 crops are read by this service only, and their rows show "no legacy" instead of a verdict.
@@ -37,7 +39,9 @@ def memory() -> str:
 
 
 def main() -> None:
-    limit = 32 if "--all" in sys.argv[1:] else 20
+    args = sys.argv[1:]
+    limit = 32 if "--all" in args else 20
+    which = args[args.index("--model") + 1] if "--model" in args else "v3"
     labels = labels_on_the_first_crops(limit)
     start = time.perf_counter()
     model = OcsrModel()
@@ -46,7 +50,8 @@ def main() -> None:
 
     start = time.perf_counter()
     model.selftest()
-    print(f"selftest (first inference, traces the graph): {time.perf_counter() - start:.2f} s\n")
+    print(f"selftest (both models): {time.perf_counter() - start:.2f} s\n")
+    print(f"model: {which}")
 
     print(
         COLUMNS.format(
@@ -60,8 +65,10 @@ def main() -> None:
     for crop in crops(limit):
         begin = time.perf_counter()
         try:
-            result = model.infer(crop.path.read_bytes(), {})
-            smiles, mean, error = result["smiles"], f"{result['mean_confidence']:.3f}", ""
+            result = model.infer(crop.path.read_bytes(), {"model": which})
+            confidence = result["mean_confidence"]
+            mean = "-" if confidence is None else f"{confidence:.3f}"
+            smiles, error = result["smiles"], ""
             if result["incomplete"]:  # stopped at the token limit: returned, flagged
                 cut_off += 1
                 error = "[incomplete] "

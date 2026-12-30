@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { STAGE_ORDER, type Job, type Result } from '../api/contract';
 import { fixtureResults } from '../mocks/fixtures';
 import { initialState, type State } from './model';
@@ -22,6 +22,7 @@ const results = fixtureResults(8); // indexes 0..7, numbers 1,2,4,5,6,7,11,12; #
 
 const job: Job = {
   id: 'job-1',
+  model: 'v3',
   status: 'done',
   stages: STAGE_ORDER.map((name) => ({ name, state: 'done' })),
   pages: 10,
@@ -536,4 +537,24 @@ test('the reducer keeps the page with the status filter, lets go of it for "All"
   // The same page again is no change at all (the store notifies no one).
   expect(reducer(state, { type: 'pageFilter', page: 1 })).toBe(state);
   expect(reducer(state, { type: 'startOver' }).pageFilter).toBeNull();
+});
+
+describe('the model switch', () => {
+  test('DECIMER 3 is the default, the switch chooses DECIMER 2, and the choice outlives an upload', () => {
+    expect(initialState.model).toBe('v3');
+    let state = reducer(initialState, { type: 'modelChosen', model: 'v2' });
+    expect(state.model).toBe('v2');
+    state = reducer(state, { type: 'submit', sources: [], at: 0 });
+    expect(state.model).toBe('v2');
+    // Not while a job is running: the choice is for the next upload.
+    expect(reducer(state, { type: 'modelChosen', model: 'v3' }).model).toBe('v2');
+    state = reducer(state, { type: 'startOver' });
+    expect(state.model).toBe('v2');
+  });
+
+  test('a result without a confidence (DECIMER 3) is not flagged for low confidence', () => {
+    const base = { isStructure: true, valid: true, validBy: 'rdkit' as const, smiles: 'CCO' };
+    expect(reasonsFor({ ...base, confidence: null })).toEqual([]);
+    expect(reasonsFor({ ...base, confidence: 0.5 })).toEqual(['lowConfidence']);
+  });
 });

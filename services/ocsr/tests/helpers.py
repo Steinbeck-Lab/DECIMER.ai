@@ -1,4 +1,4 @@
-"""Fakes and builders shared by the fast tests (nothing here imports TensorFlow or DECIMER)."""
+"""Fakes and builders shared by the fast tests (nothing here imports DECIMER or ONNX Runtime)."""
 
 from __future__ import annotations
 
@@ -15,10 +15,12 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from decimer_ocsr.model import TOKEN_LIMIT
+from decimer_ocsr.model import TOKEN_LIMITS, OcsrModel
 
 Pairs = Sequence[tuple[str, float | np.float32]]
-Answer = tuple[str, Pairs]
+# (smiles, pairs) or (smiles, pairs, cut_off): what the library returns for confidence=True, and
+# whether it warned that the decode was cut off at the token limit (False when left out).
+Answer = tuple[str, Pairs] | tuple[str, Pairs, bool]
 AnswerRule = Answer | Callable[[NDArray[np.uint8]], Answer]
 
 # What the selftest expects (daidzein) and what the real library hands back for it: (token,
@@ -30,13 +32,14 @@ DAIDZEIN_TOKENS: list[tuple[str, float | np.float32]] = [
 
 
 def cut_off(last: str = "C", head: Pairs = ()) -> Answer:
-    """What `predict_SMILES` returns when decoding stops at the token limit without an end token:
-    a SMILES of TOKEN_LIMIT tokens (302) and TOKEN_LIMIT - 1 pairs, because the library cuts the
-    last token's confidence. `head` are the first pairs, the rest are ("C", 0.9); `last` is the
-    token that has no pair."""
+    """A decode that stopped at the v2 token limit without an end token: a SMILES of 302 tokens,
+    a confidence for every one of them (decimer 3.0), and the library's cut-off warning. `head`
+    are the first pairs, `last` the last token, the rest are ("C", 0.9)."""
+    limit = TOKEN_LIMITS["v2"]
     pairs: list[tuple[str, float | np.float32]] = [*head]
-    pairs += [("C", 0.9)] * (TOKEN_LIMIT - 1 - len(pairs))
-    return "".join(token for token, _ in pairs) + last, pairs
+    pairs += [("C", 0.9)] * (limit - 1 - len(pairs))
+    pairs.append((last, 0.9))
+    return "".join(token for token, _ in pairs), pairs, True
 
 
 def image_bytes(
@@ -87,7 +90,8 @@ def library_flatten(array: NDArray[np.uint8]) -> Image.Image:
 
 
 class FakePredictor:
-    """Stands in for `DECIMER.predict_SMILES(array, confidence=True)` and records what it got.
+    """Stands in for `DECIMER.predict_SMILES(array, model="v2", confidence=True)` and records what
+    it got. Through `AsV3` it also stands in for the v3 predictor (see `ocsr`).
 
     `answer` is a (smiles, [(token, confidence), ...]) pair, or a function of the array. Like the
     library, it first turns the array into an RGBA image and composites it onto white, so an array
@@ -105,7 +109,7 @@ class FakePredictor:
         self.error = error
         self.delay = delay
         # A decode that stays "in flight" until the test sets `gate` (a token-limit decode takes
-        # 38-55 s on the real model); `entered` is set as soon as the predictor is running.
+        # up to about 50 s on the real model); `entered` is set as soon as it is running.
         self.gate = gate
         self.entered = threading.Event()
         self.calls: list[NDArray[np.uint8]] = []
@@ -131,3 +135,47 @@ class FakePredictor:
         finally:
             with self._guard:
                 self._inside -= 1
+
+
+def _flag(answer: Answer) -> bool:
+    return bool(answer[2]) if len(answer) == 3 else False  # noqa: PLR2004
+
+
+class AsV3:
+    """The v3 predictor answering from a FakePredictor: the SMILES of its answer, no confidences,
+    and its cut-off flag."""
+
+    def __init__(self, fake: FakePredictor) -> None:
+        self.fake = fake
+
+    def __call__(self, array: NDArray[np.uint8]) -> tuple[str, None, bool]:
+        answer = self.fake(array)
+        return answer[0], None, _flag(answer)
+
+
+class AsV2:
+    """The v2 predictor answering from a FakePredictor: SMILES, pairs and cut-off flag."""
+
+    def __init__(self, fake: FakePredictor) -> None:
+        self.fake = fake
+
+    def __call__(self, array: NDArray[np.uint8]) -> tuple[str, Pairs, bool]:
+        answer = self.fake(array)
+        return answer[0], answer[1], _flag(answer)
+
+
+def ocsr(
+    v3: FakePredictor | None = None,
+    *,
+    v2: FakePredictor | None = None,
+    **options: object,
+) -> OcsrModel:
+    """An OcsrModel with fake predictors. `v3` answers the default model, `v2` the `model=v2`
+    requests; each one left out is a FakePredictor that reads daidzein correctly, so the
+    selftest's call to it passes and the other fake's call log stays that of its own model.
+    """
+    return OcsrModel(
+        v3_fn=AsV3(v3 if v3 is not None else FakePredictor()),
+        v2_fn=AsV2(v2 if v2 is not None else FakePredictor()),
+        **options,  # type: ignore[arg-type]
+    )

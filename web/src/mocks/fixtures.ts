@@ -123,6 +123,7 @@ export function fixtureResults(
       molfile: c.molfile,
       valid: true,
       validBy: 'rdkit' as const,
+      coordinateSource: null,
       isStructure: classifierUnavailable ? null : !NOT_A_STRUCTURE.has(c.number),
       confidence: CONFIDENCE[c.number] ?? 0.95,
       incomplete: false,

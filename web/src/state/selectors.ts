@@ -50,7 +50,8 @@ export function reasonsFor(r: {
   isStructure: boolean | null;
   valid: boolean;
   validBy?: ValidBy | null;
-  confidence: number;
+  /** null: DECIMER 3, which gives no confidence (so no low-confidence reason). */
+  confidence: number | null;
   smiles: string;
   /** The model stopped at its token limit: the SMILES is cut off. */
   incomplete?: boolean;
@@ -65,7 +66,7 @@ export function reasonsFor(r: {
   // "review", not "unchecked"), but it is not a plain "invalid SMILES": the wording says who accepted it.
   if (!r.valid) reasons.push(r.validBy === 'cdk' ? 'cdkOnly' : 'invalid');
   else if (R_GROUP.test(r.smiles)) reasons.push('rgroup');
-  if (r.confidence < REVIEW_CONFIDENCE_BELOW) reasons.push('lowConfidence');
+  if (r.confidence !== null && r.confidence < REVIEW_CONFIDENCE_BELOW) reasons.push('lowConfidence');
   return reasons;
 }
 
