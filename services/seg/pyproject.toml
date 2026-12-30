@@ -8,7 +8,7 @@ authors = [
 ]
 requires-python = "==3.11.*"
 dependencies = [
-    "decimer-segmentation==1.7.1",
+    "decimer-segmentation==1.7.4",
     "decimer-service",
     # TensorFlow 2.20 asks for keras>=3.10; the floor keeps a later re-lock off Keras releases with open
     # security alerts (3.16.0 is locked).
@@ -62,7 +62,7 @@ exclude-dependencies = ["opencv-python"]
 # The project's own build backend is pinned too (deploy/patches): `uv sync --no-editable` builds
 # decimer-seg and decimer-service from source in an isolated environment, and without this uv takes
 # the newest uv-build that [build-system] allows. CI uses 0.13.5. decimer-segmentation itself is a
-# wheel from PyPI (1.7.1), so no third-party build backend runs at install time.
+# wheel from PyPI, so no third-party build backend runs at install time.
 build-constraint-dependencies = [
     "uv-build==0.13.5",
 ]
