@@ -256,18 +256,13 @@
   box-shadow: var(--dc-porcelain-egg-pressed);
 }
 
-/* The enlarged original: the same white box and hairline as Ketcher's canvas, in its place. The picture moves in the
+/* The enlarged original, over Ketcher's canvas in its cell (its box is the canvas's, below). The picture moves in the
    stage; the controls have a gutter of their own on the right, so the fitted picture is never under them. */
 .dc-original {
-  position: relative;
   z-index: 1;
   display: flex;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
-  border: 1px solid var(--dc-line);
-  border-radius: 16px;
-  background: var(--dc-white);
   animation: dc-original-in 200ms var(--dc-ease);
 }
 
@@ -319,10 +314,7 @@
 }
 
 .dc-original__none {
-  display: grid;
   height: 100%;
-  place-items: center;
-  color: var(--dc-muted);
   font-size: 0.875rem;
 }
 
@@ -334,28 +326,10 @@
   padding: 8px 8px 8px 0;
 }
 
-.dc-original__tools .dc-icon-button[aria-disabled='true'],
-.dc-original__tools .dc-icon-button[aria-disabled='true']:hover,
-.dc-original__tools .dc-icon-button[aria-disabled='true']:active {
-  opacity: 0.4;
-  background: var(--dc-egg);
-  cursor: not-allowed;
-  box-shadow: none;
-}
-
 .dc-original__gap {
   height: 1px;
   margin: 2px 6px;
   background: var(--dc-line);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dc-original {
-    animation: none;
-  }
-  .dc-original__img[data-glide='true'] {
-    transition: none;
-  }
 }
 
 /* Wide enough for both side by side: the panel's inner width is at least 600 px (the side panel from 1320 px of window, a sheet from 660 px). */
@@ -374,14 +348,19 @@
   }
 }
 
-/* The canvas keeps its size while closed (Ketcher only measures itself on resize), so it is moved away, not collapsed. */
-.dc-editor__canvas {
+/* The canvas keeps its size while closed (Ketcher only measures itself on resize), so it is moved away, not collapsed.
+   The enlarged original (.dc-original) is the same white box in the same cell: the flip depends on the two matching. */
+.dc-editor__canvas,
+.dc-original {
   position: relative;
-  height: var(--dc-canvas-h, 400px);
   overflow: hidden;
   border: 1px solid var(--dc-line);
   border-radius: 16px;
   background: var(--dc-white);
+}
+
+.dc-editor__canvas {
+  height: var(--dc-canvas-h, 400px);
 }
 
 /* The canvas still shows another structure than the one named above it (its swaps are queued; see EditorPanel):

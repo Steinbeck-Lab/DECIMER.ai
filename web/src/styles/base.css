@@ -344,16 +344,17 @@ h3 {
     background-color 0.15s ease;
 }
 
-.dc-icon-button:hover:not(:disabled) {
+.dc-icon-button:hover:not(:disabled, [aria-disabled='true']) {
   box-shadow: var(--dc-porcelain-egg-raised);
 }
 
-.dc-icon-button:active:not(:disabled) {
+.dc-icon-button:active:not(:disabled, [aria-disabled='true']) {
   background: var(--dc-egg-deep);
   box-shadow: var(--dc-porcelain-egg-pressed);
 }
 
-.dc-icon-button:disabled {
+.dc-icon-button:disabled,
+.dc-icon-button[aria-disabled='true'] {
   opacity: 0.4;
   cursor: not-allowed;
   box-shadow: none;

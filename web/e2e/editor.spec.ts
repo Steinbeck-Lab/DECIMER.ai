@@ -9,6 +9,7 @@ import {
   downloadButton,
   layoutOnCanvas,
   menuItem,
+  molfileText,
   tile,
   waitForCanvas,
   waitForEditor,
@@ -30,12 +31,6 @@ async function editOnCanvas(page: Page) {
   await waitForEditor(page);
   await waitForCanvas(page);
   await layoutOnCanvas(page);
-}
-
-async function molfileText(page: Page) {
-  const details = editorPanel(page).locator('details.dc-molfile');
-  if (!(await details.evaluate((el) => (el as HTMLDetailsElement).open))) await details.locator('summary').click();
-  return (await details.locator('pre').textContent()) ?? '';
 }
 
 test('an edit marks the result edited, survives switching and never leaks into another result', async ({ page }) => {

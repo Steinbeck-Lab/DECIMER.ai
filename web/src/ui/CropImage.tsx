@@ -5,8 +5,15 @@ interface Props {
   src: string;
   alt: string;
   className?: string;
-  /** Called with `src` when it fails to load: the editor stops offering to enlarge a picture that is not there. */
-  onMissing?: (src: string) => void;
+}
+
+/** The quiet stand-in for a crop that is not there (never the browser's broken-image icon). */
+export function NoPicture({ className }: { className?: string }) {
+  return (
+    <span className={[className, 'dc-crop--none'].filter(Boolean).join(' ')} data-crop-missing="true">
+      {strings.tile.noPicture}
+    </span>
+  );
 }
 
 /**
@@ -14,24 +21,8 @@ interface Props {
  * not read has no crop file, and the media endpoint answers 404. The browser's broken-image icon is never shown; a
  * quiet "No picture" stands in its place. A new `src` is tried again.
  */
-export function CropImage({ src, alt, className, onMissing }: Props) {
+export function CropImage({ src, alt, className }: Props) {
   const [failed, setFailed] = useState<string | null>(null);
-  if (failed === src) {
-    return (
-      <span className={[className, 'dc-crop--none'].filter(Boolean).join(' ')} data-crop-missing="true">
-        {strings.tile.noPicture}
-      </span>
-    );
-  }
-  return (
-    <img
-      className={className}
-      src={src}
-      alt={alt}
-      onError={() => {
-        setFailed(src);
-        onMissing?.(src);
-      }}
-    />
-  );
+  if (failed === src) return <NoPicture className={className} />;
+  return <img className={className} src={src} alt={alt} onError={() => setFailed(src)} />;
 }
