@@ -404,6 +404,7 @@ export const strings = {
     /** The original crop opens over the editor, in its place, to compare the two (OriginalViewer). */
     enlargeOriginal: 'Enlarge the original',
     backToStructure: 'Back to the structure',
+    closeOriginal: 'Close the original',
     originalEnlarged: (page: number) => `Original, page ${page}, enlarged`,
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',

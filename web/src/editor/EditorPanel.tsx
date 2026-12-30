@@ -5,7 +5,7 @@ import { strings } from '../strings';
 import type { Status } from '../state/model';
 import { useAppState, useController, useResultViews } from '../state/react';
 import { pageNumber, stepList, type ResultView } from '../state/selectors';
-import { CropImage } from '../ui/CropImage';
+import { NoPicture } from '../ui/CropImage';
 import { IconCheck, IconChevronLeft, IconChevronRight, IconEnlarge, IconFlag, IconShrink, IconX, PillIcon } from '../ui/icons';
 import { nameHover, staleLabel, statusLabel } from '../ui/format';
 import { KetcherPanel } from './KetcherPanel';
@@ -145,11 +145,13 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
   // Unless the user chose the canvas themselves, focus goes back to where they were in the panel.
   const chromeFocus = useRef<HTMLElement | null>(null);
   const canvasChosen = useRef(false);
-  // The result whose original is enlarged in the canvas's place (OriginalViewer), and the crop that failed to load
-  // (nothing to enlarge). Each result opens on its structure: another selection puts the canvas back.
+  // The result whose original is enlarged in the canvas's place (OriginalViewer), and the crop that failed to load in
+  // the strip (then there is no button to enlarge it). Each result opens on its structure: another selection puts the
+  // canvas back.
   const [originalFor, setOriginalFor] = useState<number | null>(null);
   const [missingCrop, setMissingCrop] = useState<string | null>(null);
   const originalToggle = useRef<HTMLButtonElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   // Where each result's original was left, for the job it belongs to (a new job reuses result indexes): a flip back to
   // the original keeps its zoom.
   const [keptViews, setKeptViews] = useState<{ job: string | null; views: Record<number, View> }>({ job: null, views: {} });
@@ -161,14 +163,17 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
   const trapRef = useFocusTrap(open);
   if (originalFor !== null && originalFor !== selectedIndex) setOriginalFor(null);
   const cropMissing = view !== undefined && missingCrop === view.result.cropUrl;
-  const showOriginal = open && view !== undefined && originalFor === view.index && !cropMissing;
+  // The original stays open if its crop fails while it is open: it says so itself and keeps the focus.
+  const showOriginal = open && view !== undefined && originalFor === view.index;
   const keptView = (index: number) => (keptViews.job === state.jobId ? keptViews.views[index] : undefined);
   const keepView = (job: string | null, index: number, left: View | null) =>
     setKeptViews((kept) => {
-      const views = { ...(kept.job === job ? kept.views : {}) };
-      if (left) views[index] = left;
-      else delete views[index];
-      return { job, views };
+      const views = kept.job === job ? kept.views : {};
+      if (!left && !(index in views)) return kept.job === job ? kept : { job, views };
+      const next = { ...views };
+      if (left) next[index] = left;
+      else delete next[index];
+      return { job, views: next };
     });
 
   useKetcherFixes(canvasHost, state.editorMounted);
@@ -222,10 +227,11 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
     setTimeout(settleFocus, 200);
   };
 
-  // Back to the structure: the focus goes to the strip that opened the original, so the next press flips again.
+  // Back to the structure: the focus goes to the strip that opened the original, so the next press flips again (to the
+  // heading if the strip's crop failed meanwhile and it is no button now).
   const closeOriginal = () => {
     setOriginalFor(null);
-    originalToggle.current?.focus({ preventScroll: true });
+    (originalToggle.current ?? heading.current)?.focus({ preventScroll: true });
   };
 
   const close = () => {
@@ -243,10 +249,12 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
-    // Escape belongs to Ketcher while the canvas has focus (it cancels a tool).
+    // Escape belongs to Ketcher while the canvas has focus (it cancels a tool). Elsewhere it closes the enlarged original
+    // if it is open (wherever the focus is: the original, its buttons, the strip), else the panel.
     if (event.key !== 'Escape' || (event.target as Element).closest('.dc-editor__canvas')) return;
     event.stopPropagation();
-    close();
+    if (showOriginal) closeOriginal();
+    else close();
   };
 
   const reset = async () => {
@@ -294,7 +302,7 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
 
         {view && (
           <header className="dc-editor__head">
-            <h2 className="dc-editor__number" tabIndex={-1} data-autofocus aria-label={failedToLoad ? strings.editor.loadFailedHeading(view.number) : `${strings.editor.editing} ${view.number}`}>
+            <h2 ref={heading} className="dc-editor__number" tabIndex={-1} data-autofocus aria-label={failedToLoad ? strings.editor.loadFailedHeading(view.number) : `${strings.editor.editing} ${view.number}`}>
               {strings.editor.result(view.number)}
             </h2>
             <span className="dc-status" data-status={view.status}>
@@ -347,9 +355,7 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
           {view && (
             <figure className="dc-compare__crop" data-expanded={showOriginal}>
               {cropMissing ? (
-                <span className="dc-compare__img dc-crop--none" data-crop-missing="true">
-                  {strings.tile.noPicture}
-                </span>
+                <NoPicture className="dc-compare__img" />
               ) : (
                 <button
                   ref={originalToggle}
@@ -359,7 +365,7 @@ export function EditorPanel({ visible, sheet }: { visible: boolean; sheet: boole
                   aria-controls={showOriginal ? ORIGINAL_VIEWER : undefined}
                   onClick={() => (showOriginal ? closeOriginal() : setOriginalFor(view.index))}
                 >
-                  <CropImage className="dc-compare__img" src={view.result.cropUrl} alt="" onMissing={setMissingCrop} />
+                  <img className="dc-compare__img" src={view.result.cropUrl} alt="" onError={() => setMissingCrop(view.result.cropUrl)} />
                   <span className="dc-compare__action">
                     {showOriginal ? <IconShrink size={14} /> : <IconEnlarge size={14} />}
                     {showOriginal ? strings.editor.backToStructure : strings.editor.enlargeOriginal}

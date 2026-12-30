@@ -109,24 +109,10 @@ test('a drag moves a zoomed picture', () => {
   expect(scaleOf(image)).toBeCloseTo(FIT * 2.25, 3);
 });
 
-test('Escape goes back to the structure and does not reach the panel, which would close', () => {
-  const onClose = vi.fn();
-  const panelKeys = vi.fn();
-  const { container } = render(
-    <div onKeyDown={panelKeys}>
-      <OriginalViewer id="viewer" src="/crop.png" page={1} onClose={onClose} />
-    </div>,
-  );
-  fireEvent.load(container.querySelector('img')!);
-  fireEvent.keyDown(screen.getByRole('group', { name: 'Original, page 1, enlarged' }), { key: 'Escape' });
-  expect(onClose).toHaveBeenCalledTimes(1);
-  expect(panelKeys).not.toHaveBeenCalled();
-});
-
-test('"Back to the structure" closes it', () => {
+test('"Close the original" closes it', () => {
   const onClose = vi.fn();
   open(onClose);
-  fireEvent.click(screen.getByRole('button', { name: 'Back to the structure' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close the original' }));
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
@@ -161,4 +147,23 @@ test('tells its owner the view it was left at when it closes, and nothing when i
   fireEvent.load(second.container.querySelector('img')!);
   second.unmount();
   expect(left[1]).toBeNull();
+});
+
+test('leaves the browser its own shortcuts: with Ctrl, Cmd or Alt held, the keys are not taken', () => {
+  const { image } = open();
+  const stage = screen.getByRole('group', { name: 'Original, page 1, enlarged' });
+  // fireEvent returns false when the handler called preventDefault.
+  expect(fireEvent.keyDown(stage, { key: '+', ctrlKey: true })).toBe(true);
+  expect(fireEvent.keyDown(stage, { key: '=', metaKey: true })).toBe(true);
+  expect(fireEvent.keyDown(stage, { key: 'ArrowLeft', altKey: true })).toBe(true);
+  expect(scaleOf(image)).toBeCloseTo(FIT, 3);
+  expect(fireEvent.keyDown(stage, { key: '+' })).toBe(false);
+  expect(scaleOf(image)).toBeCloseTo(FIT * 1.5, 3);
+});
+
+test('closed before its picture has loaded, it reports nothing, so a kept zoom is not erased', () => {
+  const onLeave = vi.fn();
+  const { unmount } = render(<OriginalViewer id="viewer" src="/crop.png" page={1} onClose={() => {}} onLeave={onLeave} />);
+  unmount();
+  expect(onLeave).not.toHaveBeenCalled();
 });

@@ -88,10 +88,11 @@ test('the enlarged original over the editor: the strip, the viewer and its butto
   await results(page);
   await page.getByRole('button', { name: /^Structure 6\b/ }).click();
   await waitForEditor(page);
+  // No opening fade or glide (the CSS honours reduced motion): a contrast reading in the middle of one is not a reading of the design.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('button', { name: 'Enlarge the original' }).click();
   await page.getByRole('group', { name: /^Original, page \d+, enlarged$/ }).waitFor();
   await page.locator('.dc-original__img[data-scale]').waitFor();
-  await page.waitForTimeout(400); // the opening fade: a contrast reading in the middle of it is not a reading of the design
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await audit(page, 'enlarged original', KETCHER);
 });

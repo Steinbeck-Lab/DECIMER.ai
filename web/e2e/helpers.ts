@@ -110,6 +110,12 @@ export async function menuItem(page: Page, name: RegExp): Promise<Locator> {
   return item;
 }
 
+/** The molfile the editor panel shows (the store's: the edit, if there is one). The `<pre>` is rendered while its
+ *  `<details>` is closed, so it is read without opening it, and the panel does not scroll. */
+export async function molfileText(page: Page): Promise<string> {
+  return (await editorPanel(page).locator('details.dc-molfile pre').textContent()) ?? '';
+}
+
 /** Waits for Ketcher's toolbar, then for Indigo to have put the molecule on the canvas. */
 export async function waitForEditor(page: Page, settleMs = 1500): Promise<void> {
   await page.waitForSelector('[data-testid=top-toolbar]', { state: 'attached', timeout: 90_000 });

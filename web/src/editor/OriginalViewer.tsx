@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { strings } from '../strings';
+import { NoPicture } from '../ui/CropImage';
 import { IconFit, IconX, IconZoomIn, IconZoomOut } from '../ui/icons';
 import { STEP, clampView, fitView, isFit, limits, panBy, pinch, toggleZoom, zoomAt, type Point, type Size, type View } from './originalZoom';
 
@@ -8,11 +9,11 @@ interface Props {
   id: string;
   src: string;
   page: number;
-  /** Back to the structure: the strip's button, the close button and Escape. */
+  /** The close button. (Escape and the strip's second press are the panel's: EditorPanel.) */
   onClose: () => void;
   /** Where this result's original was left (`onLeave`): a flip back to the original keeps its zoom. */
   initialView?: View;
-  /** When it closes, for whatever reason: the view it was left at, or null at the fit. */
+  /** When it closes after its picture has loaded, for whatever reason: the view it was left at, or null at the fit. */
   onLeave?: (view: View | null) => void;
 }
 
@@ -22,8 +23,6 @@ const DOUBLE_TAP_MS = 320;
 const DOUBLE_TAP_REACH = 28;
 /** The arrow keys move the picture this far. */
 const KEY_PAN = 48;
-/** How long a zoom from a button, a key or a double tap glides (editor.css). Pinch and drag follow the fingers. */
-const GLIDE_MS = 220;
 const KEY_MOVES: Record<string, readonly [number, number]> = {
   ArrowLeft: [KEY_PAN, 0],
   ArrowRight: [-KEY_PAN, 0],
@@ -39,9 +38,14 @@ interface Geometry {
 
 const sizeOf = (el: HTMLElement): Size => ({ width: el.clientWidth, height: el.clientHeight });
 
-function localPoint(el: HTMLElement, event: { clientX: number; clientY: number }): Point {
-  const rect = el.getBoundingClientRect();
-  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+const toLocal = (rect: DOMRect, event: { clientX: number; clientY: number }): Point => ({
+  x: event.clientX - rect.left,
+  y: event.clientY - rect.top,
+});
+
+/** The same geometry when the view did not move (a drag at the fit, against an edge, at a zoom limit): no re-render. */
+function withView(g: Geometry, view: View): Geometry {
+  return view.scale === g.view.scale && view.x === g.view.x && view.y === g.view.y ? g : { ...g, view };
 }
 
 /**
@@ -55,31 +59,25 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
   // The crop's size, the stage's size and the view, together: every change to one is computed from the others.
   const [geo, setGeo] = useState<Geometry | null>(null);
   const [missing, setMissing] = useState(false);
+  // A zoom from a button, a key or a double tap glides (editor.css); a pinch, a drag or the wheel follows the input.
   const [gliding, setGliding] = useState(false);
   const pointers = useRef(new Map<number, Point>());
+  // Where the stage is on the page, read once when a gesture starts, not on every move.
+  const stageRect = useRef<DOMRect | null>(null);
   const travelled = useRef(0);
   const lastTap = useRef<{ at: number; point: Point } | null>(null);
-  const glideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const loaded = geo !== null;
-  // For the unmount: the last geometry and the owner's latest callback.
-  const latest = useRef<Geometry | null>(null);
-  const leave = useRef(onLeave);
-  useEffect(() => {
-    latest.current = geo;
-    leave.current = onLeave;
-  });
-  useEffect(
-    () => () => {
-      const g = latest.current;
-      leave.current?.(g && !isFit(g.view, g.image, g.stage) ? g.view : null);
-    },
-    [],
-  );
 
-  // Open with the focus here, so Escape, the keys and a screen reader start in the picture.
+  // Closed (or another result selected): tell the owner where it was left. Not before the picture has loaded, so a kept
+  // zoom survives a close that comes first (and StrictMode's trial unmount).
+  const reportLeave = useEffectEvent(() => {
+    if (geo) onLeave?.(isFit(geo.view, geo.image, geo.stage) ? null : geo.view);
+  });
+  useEffect(() => () => reportLeave(), []);
+
+  // Open with the focus here, so the keys and a screen reader start in the picture.
   useEffect(() => {
     stageRef.current?.focus({ preventScroll: true });
-    return () => clearTimeout(glideTimer.current);
   }, []);
 
   // The window or the panel changed size: a fitted picture fits again, a zoomed one keeps its scale inside the new edges.
@@ -88,6 +86,7 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
     if (!el || !loaded || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       const stage = sizeOf(el);
+      setGliding(false);
       setGeo((g) =>
         g && { ...g, stage, view: isFit(g.view, g.image, g.stage) ? fitView(g.image, stage) : clampView(g.view, g.image, stage) },
       );
@@ -103,10 +102,10 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
     if (!el || !loaded) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      const point = localPoint(el, event);
+      const point = toLocal(el.getBoundingClientRect(), event);
       const factor = Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015));
       setGliding(false);
-      setGeo((g) => g && { ...g, view: zoomAt(g.view, factor, point, g.image, g.stage) });
+      setGeo((g) => g && withView(g, zoomAt(g.view, factor, point, g.image, g.stage)));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
@@ -114,11 +113,7 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
 
   const change = (next: (g: Geometry) => View, glide: boolean) => {
     setGliding(glide);
-    if (glide) {
-      clearTimeout(glideTimer.current);
-      glideTimer.current = setTimeout(() => setGliding(false), GLIDE_MS);
-    }
-    setGeo((g) => g && { ...g, view: next(g) });
+    setGeo((g) => g && withView(g, next(g)));
   };
 
   const centre = (stage: Size) => ({ x: stage.width / 2, y: stage.height / 2 });
@@ -137,7 +132,8 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!loaded || event.button > 0) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
-    pointers.current.set(event.pointerId, localPoint(event.currentTarget, event));
+    stageRect.current = event.currentTarget.getBoundingClientRect();
+    pointers.current.set(event.pointerId, toLocal(stageRect.current, event));
     // A second finger makes it a pinch: its release is never a tap.
     travelled.current = pointers.current.size > 1 ? Infinity : 0;
     setGliding(false);
@@ -146,8 +142,8 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const map = pointers.current;
     const previous = map.get(event.pointerId);
-    if (!previous) return;
-    const next = localPoint(event.currentTarget, event);
+    if (!previous || !stageRect.current) return;
+    const next = toLocal(stageRect.current, event);
     if (map.size === 1) {
       travelled.current += Math.hypot(next.x - previous.x, next.y - previous.y);
       change((g) => panBy(g.view, next.x - previous.x, next.y - previous.y, g.image, g.stage), false);
@@ -179,6 +175,8 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
   };
 
   const onStageKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    // Ctrl, Cmd and Alt keys are the browser's (page zoom, back and forward), never the picture's.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
     const move = KEY_MOVES[event.key];
     if (event.key === '+' || event.key === '=') zoomBy(STEP);
     else if (event.key === '-' || event.key === '_') zoomBy(1 / STEP);
@@ -188,20 +186,11 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
     event.preventDefault();
   };
 
-  // Escape is the viewer's: it goes back to the structure, and must not reach the panel, which would close.
-  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    onClose();
-  };
-
-  const view = geo?.view;
   const atFit = !geo || isFit(geo.view, geo.image, geo.stage);
   const atMax = !geo || geo.view.scale >= limits(geo.image, geo.stage).max * 0.999;
 
   return (
-    <div id={id} className="dc-original" onKeyDown={onKeyDown}>
+    <div id={id} className="dc-original">
       <div
         ref={stageRef}
         className="dc-original__stage"
@@ -217,18 +206,22 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
         onKeyDown={onStageKeyDown}
       >
         {missing ? (
-          <span className="dc-original__none">{strings.tile.noPicture}</span>
+          <NoPicture className="dc-original__none" />
         ) : (
           <img
             className="dc-original__img"
             src={src}
             alt=""
             draggable={false}
-            data-scale={view ? view.scale.toFixed(4) : undefined}
+            data-scale={geo ? geo.view.scale.toFixed(4) : undefined}
             data-glide={gliding}
             style={
-              geo && view
-                ? { width: geo.image.width, height: geo.image.height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }
+              geo
+                ? {
+                    width: geo.image.width,
+                    height: geo.image.height,
+                    transform: `translate(${geo.view.x}px, ${geo.view.y}px) scale(${geo.view.scale})`,
+                  }
                 : { visibility: 'hidden' }
             }
             onLoad={onLoad}
@@ -239,9 +232,9 @@ export function OriginalViewer({ id, src, page, onClose, initialView, onLeave }:
           {strings.editor.zoomHelp}
         </p>
       </div>
-      {/* `aria-disabled`, not `disabled`: a button that reaches its limit keeps the focus (a disabled one drops it on the page, where Escape does nothing). */}
+      {/* `aria-disabled`, not `disabled`: a button that reaches its limit keeps the focus (a disabled one drops it on the page). */}
       <div className="dc-original__tools">
-        <button type="button" className="dc-icon-button" aria-label={strings.editor.backToStructure} title={strings.editor.backToStructure} onClick={onClose}>
+        <button type="button" className="dc-icon-button" aria-label={strings.editor.closeOriginal} title={strings.editor.closeOriginal} onClick={onClose}>
           <IconX size={18} />
         </button>
         <span className="dc-original__gap" aria-hidden="true" />
