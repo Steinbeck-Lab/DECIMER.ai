@@ -12,8 +12,8 @@
 # The pyproject patch (deploy/patches/apply-pyproject-patches.sh) is applied to services/seg in the
 # repository: it switches to opencv-python-headless and pins the project's own build backend
 # (uv-build). A checkout without it can still build with the older fallback --build-arg
-# OPENCV_GUI_LIBS=1, but then runs an unpinned backend. decimer-segmentation is a wheel from PyPI
-# (1.7.1), pinned in services/seg/uv.lock, and the build fails if PyMuPDF (AGPL; no image of this
+# OPENCV_GUI_LIBS=1, but then runs an unpinned backend. decimer-segmentation is a wheel from PyPI,
+# pinned in services/seg/uv.lock, and the build fails if PyMuPDF (AGPL; no image of this
 # project ships it) is installed. For release builds see the --no-cache note in deploy/README.md.
 #
 # Base image: python 3.11 on Debian 13 (trixie). The wheels are manylinux, so the distribution only

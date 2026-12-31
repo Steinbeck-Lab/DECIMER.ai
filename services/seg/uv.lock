@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.11.*"
 resolution-markers = [
     "sys_platform == 'darwin'",
@@ -270,7 +270,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "decimer-segmentation", specifier = "==1.7.1" },
+    { name = "decimer-segmentation", specifier = "==1.7.4" },
     { name = "decimer-service", editable = "../common" },
     { name = "keras", specifier = ">=3.15.0" },
     { name = "numpy", specifier = "==1.26.3" },
@@ -292,7 +292,7 @@ dev = [
 
 [[package]]
 name = "decimer-segmentation"
-version = "1.7.1"
+version = "1.7.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "matplotlib" },
@@ -304,9 +304,9 @@ dependencies = [
     { name = "scipy" },
     { name = "tensorflow" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/22/e69082a148b0578c7aafe839704a4f4916de0c932697c061039b01be489b/decimer_segmentation-1.7.1.tar.gz", hash = "sha256:fe87daa1b861336d02b7e8d3966d396a191129cc7852e352c14b8776a16d97a3", size = 108015, upload-time = "2026-12-10T11:30:48.441Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/21/6e876ecbf75324fe2b64dd5a36e6eea454e76873dc532ed446059ad49261/decimer_segmentation-1.7.4.tar.gz", hash = "sha256:2231a5f4544742cd3b762db1f649cf7ab9d31b9f8d4194b167b0fa3745b29b84", size = 117521, upload-time = "2026-12-30T22:30:39.945Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6d/1a/31526563a13dde4ffe7bed5d1a9fbbb5070d826908c53257b5405bf2149c/decimer_segmentation-1.7.1-py3-none-any.whl", hash = "sha256:bdceffb7e38baa649e9b45e1d2e1730f254b1c2df449344a21dc3104eb21bbe1", size = 62747, upload-time = "2026-12-10T11:30:47.563Z" },
+    { url = "https://files.pythonhosted.org/packages/8a/7d/a2841f13a55e2a0801532c3f75084abfca665f8e74a5541c365a92f3d357/decimer_segmentation-1.7.4-py3-none-any.whl", hash = "sha256:e561d909ef64faec310a03961d6a143fa18dca2c32a9ae8112b66b17a4a4d86c", size = 65108, upload-time = "2026-12-30T22:30:38.801Z" },
 ]
 
 [[package]]
