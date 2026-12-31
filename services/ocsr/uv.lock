@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.11.*"
 resolution-markers = [
     "sys_platform == 'darwin'",
@@ -142,7 +142,7 @@ wheels = [
 
 [[package]]
 name = "decimer"
-version = "3.0.0"
+version = "3.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
@@ -152,9 +152,9 @@ dependencies = [
     { name = "pystow" },
     { name = "rdkit" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2a/ba/0200993ed447acca1d4ed36a967e2cf403c968f0f12a78a7515f9708f14c/decimer-3.0.0.tar.gz", hash = "sha256:fecc7745ddbbcb0e35c81cdab91786b6bfdb61db12fd966d8e0246bd555b6646", size = 96968, upload-time = "2026-12-29T15:12:30.914Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9f/92/1fec1f6afa51a4ab6eee9bc77bf7c3e7c85529c5ac97d3d13f37fcf90b9f/decimer-3.0.1.tar.gz", hash = "sha256:d64f0124597d0464c70d2221f5813449106d494563f33edf5bf8cc40bd2ea648", size = 97930, upload-time = "2026-12-31T22:48:12.323Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2b/04/68bd8bd50d89fe2b2e535e08888f5f49220b644a828baf091d2fe0e7e7a2/decimer-3.0.0-py3-none-any.whl", hash = "sha256:5a6517fc7385a6fb2f8a590d2a7fe8e08abd65af5091b1498169999f08dcd0f7", size = 79237, upload-time = "2026-12-29T15:12:29.892Z" },
+    { url = "https://files.pythonhosted.org/packages/13/35/2d77a490518ac1793f02824d5b9bc3241e68db8ba07a9662c46b0d4b18ef/decimer-3.0.1-py3-none-any.whl", hash = "sha256:3c28233743f2daba4f54f213ed45ab24cc1585c8f03ab79eab4728a61bd580fd", size = 79668, upload-time = "2026-12-31T22:48:11.375Z" },
 ]
 
 [[package]]
@@ -181,7 +181,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "decimer", specifier = "==3.0.0" },
+    { name = "decimer", specifier = "==3.0.1" },
     { name = "decimer-service", editable = "../common" },
     { name = "numpy", specifier = ">=1.26.3" },
     { name = "pillow", specifier = ">=13.0.0" },

@@ -2,7 +2,7 @@
 
 DECIMER (OCSR) model service. It receives **one image of a chemical structure** (normally a crop from `seg`) and returns its SMILES. It builds on the shared skeleton in `../common` (`decimer_service.create_app`), so `/healthz`, `/readyz`, the bounded `/infer` queue, and the 422/500/503 behaviour are described in `../common/README.md`. `decimer_ocsr.app` holds the production wiring (`LIMITS`, `build_app()`), as in `seg` and `cls`.
 
-The models come from `decimer==3.0.0` (PyPI), on ONNX Runtime and Python 3.11, CPU only, **no TensorFlow, Keras or OpenCV**. Two models, both loaded at start-up, one inference at a time:
+The models come from `decimer==3.0.1` (PyPI), on ONNX Runtime and Python 3.11, CPU only, **no TensorFlow, Keras or OpenCV**. Two models, both loaded at start-up, one inference at a time:
 
 | `model` form field | Model | Licence | What the answer has |
 |---|---|---|---|
@@ -134,7 +134,7 @@ Each folder has the files the library reads (`REQUIRED_FILES`, checked by `_requ
 
 ## Dependencies
 
-`decimer==3.0.0` (PyPI; it brings `onnxruntime`, `rdkit`, `pillow`, `pillow-heif`, `pystow`, `numpy`), `numpy`, `pillow`, `pystow`, locked in `uv.lock` (no TensorFlow, Keras or OpenCV in it); the Docker build uses `uv sync --locked`. Dev: RDKit (golden InChIKeys, selftest oracle), httpx, pytest-asyncio.
+`decimer==3.0.1` (PyPI; it brings `onnxruntime`, `rdkit`, `pillow`, `pillow-heif`, `pystow`, `numpy`), `numpy`, `pillow`, `pystow`, locked in `uv.lock` (no TensorFlow, Keras or OpenCV in it); the Docker build uses `uv sync --locked`. Dev: RDKit (golden InChIKeys, selftest oracle), httpx, pytest-asyncio.
 
 ## Tests
 
