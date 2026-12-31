@@ -42,7 +42,8 @@ R-group labels the MOL block carries as atom aliases (`R1`, `R2`) become the `[1
 points described above, and another alias (an abbreviation the model left, such as `NHBoc`) is
 drawn as that text. When the MOL block does not fit the SMILES atom by atom (a fragment was trimmed
 away is fine: its atoms are the first ones; anything else is not), the layout is RDKit's own, as
-without it; `analyse_prediction` says which.
+without it; `analyse_prediction` says which. RDKit's own layout is its default one, or CoordGen's
+when the default one puts atoms on top of each other (`_compute_layout`).
 
 `analyse_molfile` does the same for a molfile that came from the editor (`/validate`, `/export`).
 A text that is not a molfile at all raises `MolfileError`; one that is a molfile but not a valid
@@ -258,8 +259,96 @@ def _laid_out(mol: Chem.Mol) -> Chem.Mol:
             atom.SetIntProp("_MolFileRLabel", label)
             atom.SetProp("dummyLabel", f"R{label}")
     if copy.GetNumConformers() == 0:
-        rdDepictor.Compute2DCoords(copy)
+        _compute_layout(copy)
     return copy
+
+
+# Two atoms closer than this many bond lengths overlap (the limit DECIMER 3 uses for its layouts).
+OVERLAP = 0.3
+
+
+def _compute_layout(mol: Chem.Mol) -> None:
+    """Give `mol` RDKit's default 2D layout. When that layout puts atoms on top of each other or
+    bonds across each other (a crowded biaryl, issue #24), CoordGen's layout, scaled to RDKit's
+    bond length, is used instead if it has fewer such atoms and its molfile reads back as the same
+    molecule (stereo included)."""
+    rdDepictor.Compute2DCoords(mol)
+    faults = _layout_faults(mol)
+    if not faults:
+        return
+    other = Chem.Mol(mol)
+    other.RemoveAllConformers()
+    try:
+        from rdkit.Chem import rdCoordGen  # not in every RDKit build
+
+        rdCoordGen.AddCoords(other)
+    except Exception:
+        log.debug("CoordGen failed; the default layout stays", exc_info=True)
+        return
+    if other.GetNumConformers() == 0 or len(_layout_faults(other)) >= len(faults):
+        return
+    if not _reads_back_the_same(other):
+        return
+    conf = other.GetConformer()
+    lengths = sorted(_bond_lengths(other))
+    unit = lengths[len(lengths) // 2] if lengths else 0.0
+    if unit > 1e-6:
+        scale = RDKIT_BOND_LENGTH / unit
+        for i in range(other.GetNumAtoms()):
+            p = conf.GetAtomPosition(i)
+            conf.SetAtomPosition(i, Geometry.Point3D(p.x * scale, p.y * scale, 0.0))
+    mol.RemoveAllConformers()
+    mol.AddConformer(conf, assignId=True)
+
+
+def _reads_back_the_same(mol: Chem.Mol) -> bool:
+    """The molfile of `mol` (with its 2D layout) reads back as the same molecule: a layout can
+    flip a cis/trans double bond."""
+    try:
+        back = Chem.MolFromMolBlock(Chem.MolToMolBlock(mol))
+        return back is not None and Chem.MolToSmiles(back) == Chem.MolToSmiles(mol)
+    except Exception:
+        return False
+
+
+def _bond_lengths(mol: Chem.Mol) -> list[float]:
+    conf = mol.GetConformer()
+    ends = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in mol.GetBonds()]
+    return [float((conf.GetAtomPosition(i) - conf.GetAtomPosition(j)).Length()) for i, j in ends]
+
+
+def _layout_faults(mol: Chem.Mol) -> set[int]:
+    """The atoms of a 2D layout that are closer than OVERLAP bond lengths (the median bond) to
+    another atom, and the atoms of bonds that cross another bond."""
+    lengths = sorted(_bond_lengths(mol))
+    if not lengths:
+        return set()
+    limit = OVERLAP * lengths[len(lengths) // 2]
+    conf = mol.GetConformer()
+    xy = [(conf.GetAtomPosition(i).x, conf.GetAtomPosition(i).y) for i in range(mol.GetNumAtoms())]
+    faults: set[int] = set()
+    for i in range(len(xy)):
+        for j in range(i + 1, len(xy)):
+            if math.dist(xy[i], xy[j]) < limit:
+                faults |= {i, j}
+    bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in mol.GetBonds()]
+
+    def side(a: int, b: int, c: int) -> float:
+        return float(
+            (xy[b][0] - xy[a][0]) * (xy[c][1] - xy[a][1])
+            - (xy[b][1] - xy[a][1]) * (xy[c][0] - xy[a][0])
+        )
+
+    eps = 1e-9
+    for k, (a, b) in enumerate(bonds):
+        for c, d in bonds[k + 1 :]:
+            if (
+                len({a, b, c, d}) == 4
+                and side(a, b, c) * side(a, b, d) < -eps
+                and side(c, d, a) * side(c, d, b) < -eps
+            ):
+                faults |= {a, b, c, d}
+    return faults
 
 
 def _molfile(mol: Chem.Mol) -> str:
