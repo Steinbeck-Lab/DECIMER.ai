@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import xml.etree.ElementTree as ET  # noqa: S405  (our own RDKit output, not untrusted input)
 
 import pytest
@@ -376,3 +377,55 @@ def test_a_drawing_that_fails_for_a_structure_rdkit_accepted_is_a_warning(
 def test_a_valid_molfile_is_unchanged_by_all_this() -> None:
     result = analyse_molfile(ALANINE_MOLBLOCK)
     assert result.valid is True and result.smiles == "C[C@H](N)C(=O)O" and result.svg
+
+
+# 2,2',6,6'-tetraphenylbiphenyl (issue #24, from the input image of #5): RDKit's default 2D
+# layout puts two of its phenyl rings on top of each other.
+TETRAPHENYLBIPHENYL = "c1ccc(-c2cccc(-c3ccccc3)c2-c2c(-c3ccccc3)cccc2-c2ccccc2)cc1"
+
+
+def _layout_faults(molfile: str) -> int:
+    """Pairs of atoms closer than 0.3 bond lengths, plus pairs of bonds that cross."""
+    mol = Chem.MolFromMolBlock(molfile)
+    assert mol is not None
+    conf = mol.GetConformer()
+    xy = [(conf.GetAtomPosition(i).x, conf.GetAtomPosition(i).y) for i in range(mol.GetNumAtoms())]
+    bonds = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in mol.GetBonds()]
+    lengths = sorted(math.dist(xy[i], xy[j]) for i, j in bonds)
+    limit = 0.3 * lengths[len(lengths) // 2]
+    close = sum(
+        1 for i in range(len(xy)) for j in range(i + 1, len(xy)) if math.dist(xy[i], xy[j]) < limit
+    )
+
+    def side(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float]) -> float:
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    crossing = sum(
+        1
+        for k, (a, b) in enumerate(bonds)
+        for c, d in bonds[k + 1 :]
+        if len({a, b, c, d}) == 4
+        and side(xy[a], xy[b], xy[c]) * side(xy[a], xy[b], xy[d]) < 0
+        and side(xy[c], xy[d], xy[a]) * side(xy[c], xy[d], xy[b]) < 0
+    )
+    return close + crossing
+
+
+def test_a_crowded_structure_is_laid_out_without_overlapping_rings() -> None:
+    result = analyse_smiles(TETRAPHENYLBIPHENYL)
+    assert result.valid
+    assert _layout_faults(result.molfile) == 0
+    mol = Chem.MolFromMolBlock(result.molfile)
+    assert mol is not None
+    conf = mol.GetConformer()
+    ends = [(b.GetBeginAtomIdx(), b.GetEndAtomIdx()) for b in mol.GetBonds()]
+    lengths = sorted((conf.GetAtomPosition(i) - conf.GetAtomPosition(j)).Length() for i, j in ends)
+    assert lengths[len(lengths) // 2] == pytest.approx(chemistry.RDKIT_BOND_LENGTH, abs=1e-3)
+
+
+def test_a_clean_layout_is_rdkits_default_layout() -> None:
+    from rdkit.Chem import rdDepictor
+
+    mol = Chem.MolFromSmiles("CN1C=NC2=C1C(=O)N(C(=O)N2C)C")
+    rdDepictor.Compute2DCoords(mol)
+    assert analyse_smiles("CN1C=NC2=C1C(=O)N(C(=O)N2C)C").molfile == Chem.MolToMolBlock(mol)
