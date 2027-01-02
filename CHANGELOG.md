@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.2](https://github.com/Steinbeck-Lab/DECIMER.ai/compare/v1.0.1...v1.0.2) (2027-01-02)
+
+
+### Bug fixes
+
+* **api:** list decimer 3.1.1, the version ocsr locks ([3259f39](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/3259f393244ad4673027a77a8885ea8c2541b6e4))
+* **api:** list decimer 3.1.2, the version ocsr locks ([11bc288](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/11bc288f53b69c69b640c1be3e71ae159c8a58eb))
+* **ocsr:** lock decimer 3.1.1, faster on strongly coloured backgrounds ([8f45187](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/8f4518733df70fbc1b596b116b8e53a5a1b35e0d))
+* **ocsr:** lock decimer 3.1.1, faster on strongly coloured backgrounds ([e7fef9e](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/e7fef9eb548e6dac758190d4313ff5ba7780bb5c))
+* **ocsr:** lock decimer 3.1.2, which reads dark mode drawings ([3f7b2b5](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/3f7b2b5633bdc9e0fbaed937af93de8559c17c88))
+* **ocsr:** lock decimer 3.1.2, which reads dark mode drawings ([b9ddaca](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/b9ddaca5189783f33e36dcdaef46c1fba1e2f03e))
+
 ## [1.0.1](https://github.com/Steinbeck-Lab/DECIMER.ai/compare/v1.0.0...v1.0.1) (2027-01-02)
 
 
