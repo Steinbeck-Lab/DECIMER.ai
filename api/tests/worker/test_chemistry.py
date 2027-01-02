@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import xml.etree.ElementTree as ET  # noqa: S405  (our own RDKit output, not untrusted input)
 
 import pytest
@@ -429,3 +430,84 @@ def test_a_clean_layout_is_rdkits_default_layout() -> None:
     mol = Chem.MolFromSmiles("CN1C=NC2=C1C(=O)N(C(=O)N2C)C")
     rdDepictor.Compute2DCoords(mol)
     assert analyse_smiles("CN1C=NC2=C1C(=O)N(C(=O)N2C)C").molfile == Chem.MolToMolBlock(mol)
+
+
+# --- double bonds without a defined geometry (issue #26) ------------------------------------------
+
+# The molecule of issue #6, without its E/Z marks: three open-chain double bonds, one in a ring.
+TRIENE = "CC=CC(C)=CC1C(C=CC)C(C)=CC(C)C1C"
+
+
+def _crossed_in_the_drawing(svg: str) -> set[int]:
+    """The bonds drawn as two lines that cross each other, by RDKit's bond index."""
+    lines: dict[int, list[tuple[tuple[float, float], tuple[float, float]]]] = {}
+    for path in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}path"):  # noqa: S314
+        match = re.match(r"bond-(\d+) ", path.get("class", ""))
+        ends = re.fullmatch(
+            r"M ([-\d.]+),([-\d.]+) L ([-\d.]+),([-\d.]+)", path.get("d", "").strip()
+        )
+        if match and ends:
+            x0, y0, x1, y1 = map(float, ends.groups())
+            lines.setdefault(int(match.group(1)), []).append(((x0, y0), (x1, y1)))
+
+    def side(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float]) -> float:
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    return {
+        bond
+        for bond, drawn in lines.items()
+        for n, (a, b) in enumerate(drawn)
+        for c, d in drawn[n + 1 :]
+        if side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0
+    }
+
+
+def _crossed_in_the_molfile(molfile: str) -> set[int]:
+    """The double bonds with the stereo flag 3 (cis or trans, not known)."""
+    rows = molfile.splitlines()
+    atoms, bonds = int(rows[3][0:3]), int(rows[3][3:6])
+    return {
+        n
+        for n, row in enumerate(rows[4 + atoms : 4 + atoms + bonds])
+        if row[6:9].strip() == "2" and row[9:12].strip() == "3"
+    }
+
+
+@pytest.mark.parametrize(
+    ("smiles", "undefined"),
+    [
+        ("CC=CC", {1}),
+        ("C/C=C/C", set()),
+        (TRIENE, {1, 4, 8}),
+        ("CC=NO", {1}),
+        ("C1CCCC=CCC1", {4}),  # a ring of eight can hold both
+        ("C/C=C/C=CC", {3}),  # next to a defined one
+        ("CC(C)=CCO", set()),  # two equal ends: nothing to define
+        ("C1=CCCCC1", set()),
+        ("CC=C=CC", set()),
+        ("NC(=N)c1ccccc1", set()),  # the H of an NH is not drawn as an atom
+        ("C=Cc1ccccc1", set()),
+    ],
+)
+def test_the_drawing_and_the_molfile_cross_the_undefined_double_bonds_and_no_others(
+    smiles: str, undefined: set[int]
+) -> None:
+    result = analyse_smiles(smiles)
+    assert _crossed_in_the_drawing(result.svg) == undefined
+    assert _crossed_in_the_molfile(result.molfile) == undefined
+    assert analyse_molfile(result.molfile).smiles == result.smiles
+
+
+def test_an_undefined_double_bond_from_the_editor_stays_undefined() -> None:
+    """What `/validate` gets when the user edits such a structure: the flag 3 comes back."""
+    edited = analyse_molfile(analyse_smiles(TRIENE).molfile)
+    assert edited.valid and "/" not in edited.smiles and "\\" not in edited.smiles
+    assert len(_crossed_in_the_molfile(edited.molfile)) == 3
+    assert len(_crossed_in_the_drawing(edited.svg)) == 3
+
+
+def test_marking_undefined_double_bonds_does_not_modify_the_input_molecule() -> None:
+    mol = Chem.MolFromSmiles(TRIENE)
+    assert mol is not None
+    describe(mol)
+    assert all(bond.GetStereo() == Chem.BondStereo.STEREONONE for bond in mol.GetBonds())

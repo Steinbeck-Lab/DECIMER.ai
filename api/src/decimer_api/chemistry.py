@@ -10,6 +10,8 @@ RDKit parses and sanitizes the SMILES and the molecule has at least one atom.
 * A valid one gets its canonical (isomeric) SMILES, a V2000 molfile with 2D coordinates and wedge
   bonds, and an inline SVG that starts with `<svg` (RDKit's XML prolog is removed) and has no
   background rectangle.
+* A double bond that could be cis or trans and is not defined is crossed, in the drawing and in the
+  molfile (stereo flag 3), so that neither shows a geometry nobody gave.
 * The InChIKey is empty for a valid structure InChI cannot represent, for example one with a
   dummy atom (`*`, an R group). The UI flags those as R groups from the SMILES.
 
@@ -258,9 +260,32 @@ def _laid_out(mol: Chem.Mol) -> Chem.Mol:
         if atom.GetAtomicNum() == 0 and 1 <= label <= 99 and not atom.HasProp("_MolFileRLabel"):
             atom.SetIntProp("_MolFileRLabel", label)
             atom.SetProp("dummyLabel", f"R{label}")
+    _mark_undefined_double_bonds(copy)
     if copy.GetNumConformers() == 0:
         _compute_layout(copy)
     return copy
+
+
+def _mark_undefined_double_bonds(mol: Chem.Mol) -> None:
+    """Say so on every double bond that could be cis or trans and whose geometry is not known.
+
+    The coordinates of such a bond always look like one of the two. Marked (`STEREOANY`), it is
+    drawn as two crossed lines and gets the stereo flag 3 in the molfile, which Ketcher shows the
+    same way. Without the mark RDKit draws it as if it were defined (issue #26), and leaves the
+    flag out next to a double bond that is defined (`C/C=C/C=CC`): the editor then reads a
+    geometry from the coordinates."""
+    try:
+        Chem.FindPotentialStereoBonds(mol)
+        # It leaves rings out; from eight atoms on, a ring can hold either geometry.
+        for found in Chem.FindPotentialStereo(Chem.Mol(mol)):
+            if (
+                found.type == Chem.StereoType.Bond_Double
+                and found.specified == Chem.StereoSpecified.Unspecified
+                and (bond := mol.GetBondWithIdx(found.centeredOn)).IsInRing()
+            ):
+                bond.SetStereo(Chem.BondStereo.STEREOANY)
+    except Exception:  # a molecule RDKit has not sanitized: drawn as it is
+        log.debug("undefined double bonds were not marked", exc_info=True)
 
 
 # Two atoms closer than this many bond lengths overlap (the limit DECIMER 3 uses for its layouts).
