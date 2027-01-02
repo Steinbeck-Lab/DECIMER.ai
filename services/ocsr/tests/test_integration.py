@@ -325,7 +325,9 @@ def test_the_array_route_gives_what_the_librarys_own_file_route_gives(model: Ocs
     from DECIMER import predict_SMILES
 
     for crop in (CROPS[0], CROPS[10], CROPS[16]):
-        assert model.infer(crop.path.read_bytes(), {})["smiles"] == predict_SMILES(str(crop.path))
+        assert model.infer(crop.path.read_bytes(), {})["smiles"] == predict_SMILES(
+            str(crop.path), second_look=False
+        )
         ours = model.infer(crop.path.read_bytes(), {"model": "v2"})
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)

@@ -2,11 +2,11 @@
 
 DECIMER (OCSR) model service. It receives **one image of a chemical structure** (normally a crop from `seg`) and returns its SMILES. It builds on the shared skeleton in `../common` (`decimer_service.create_app`), so `/healthz`, `/readyz`, the bounded `/infer` queue, and the 422/500/503 behaviour are described in `../common/README.md`. `decimer_ocsr.app` holds the production wiring (`LIMITS`, `build_app()`), as in `seg` and `cls`.
 
-The models come from `decimer==3.0.1` (PyPI), on ONNX Runtime and Python 3.11, CPU only, **no TensorFlow, Keras or OpenCV**. Two models, both loaded at start-up, one inference at a time:
+The models come from `decimer==3.1.1` (PyPI), on ONNX Runtime and Python 3.11, CPU only, **no TensorFlow, Keras or OpenCV**. Two models, both loaded at start-up, one inference at a time:
 
 | `model` form field | Model | Licence | What the answer has |
 |---|---|---|---|
-| `v3` (default) | DECIMER 3 open (`predict_SMILES(array, model="v3", coordinates=True)`) | MIT | SMILES, the atom positions read from the image (MOL block), no confidence |
+| `v3` (default) | DECIMER 3 open (`predict_SMILES(array, model="v3", coordinates=True, second_look=False)`) | MIT | SMILES, the atom positions read from the image (MOL block), no confidence |
 | `v2` | DECIMER 2, printed-structure model (`predict_SMILES(array, model="v2", confidence=True)`) | CC BY 4.0 | SMILES (the same as decimer 2.8.1 on TensorFlow) and a confidence per token |
 
 The hand-drawn models and the non-commercial DECIMER 3 model (`v3-nc`) are not in the image, are never loaded, and nothing in a request can select them.
@@ -81,6 +81,18 @@ Errors:
 
 An input that is not a structure (a blank page, a strip, noise, a whole page) usually never writes the end token and runs to the limit. That is answered `200`, `incomplete: true`, as the earlier version did. **A DECIMER 3 decode at its limit takes about 24 s with 2 threads, and hybrid rule C then reads the image a second time from another preprocessing, so the worst case is about 50 s** (measured: 44.8 s for a noise image, 49.5 s for a 17.4 Mpx image with one line on it). A DECIMER 2 decode at its limit takes about 4 s on ONNX Runtime. A real structure takes 2 to 5 s with DECIMER 3 and under 1 s with DECIMER 2 (golden crops, 8 threads on a busy machine). The worker's per-request timeout (120 s) covers one worst case; `hang_after` (90 s) is above it. A log line (`decode stopped at the token limit (v3): N characters, flagged incomplete`) says it happened and never the SMILES. **The selftest stays strict:** an incomplete answer for the embedded structure fails it.
 
+### The second look
+
+decimer 3.1 can read an image again when one reading may not be enough (`second_look=True`, the library's default): without the text next to the drawing, and in two more versions when the model is not sure. **The service switches it off.** seg has already cut the captions off, so there is little left to gain. Measured on 2027-01-02 with decimer 3.1.1 on this site's own inputs (seg's crops, or the whole image by the rule for a single image; development half of the benchmark sets):
+
+| Inputs | right without | right with | readings per input without | with |
+|---|---|---|---|---|
+| single images read whole (464) | 397 | 403 | 1.03 | 1.82 |
+| crops of single images (182) | 140 | 140 | 1.03 | 1.58 |
+| crops of PDF pages (200, no labels) | | | 1.04 | 2.32 |
+
+On a busy machine 5 of these 846 inputs took longer than the worker's timeout (120 s) with the second look, and none without it. What the service does get from 3.1 is speed on a strongly coloured background: 3.0 turned black ink on red into a blank image, decoded that to the token limit, and only the second reading of rule C gave the answer. Twelve golden crops on red took 33 s each with 3.0.1 and 6 s with 3.1.1, with the same answers. Coloured ink on a dark background (yellow on dark grey, red on black) is still lost in both versions.
+
 ### Pixel modes and preprocessing
 
 The service decodes the bytes itself (Pillow, format allow-list, the pixel and side limits from the header, `image.load()` inside a try) and gives the library the RGBA array that `Image.open(path).convert("RGBA")` would give: **no temporary file is written**. A slow test checks that the array route and the library's own file route give the same SMILES (both models) and the same confidence for every token (DECIMER 2) on three crops, and that the same crop saved as RGBA, L, P and 1-bit reads the same with both models.
@@ -134,7 +146,7 @@ Each folder has the files the library reads (`REQUIRED_FILES`, checked by `_requ
 
 ## Dependencies
 
-`decimer==3.0.1` (PyPI; it brings `onnxruntime`, `rdkit`, `pillow`, `pillow-heif`, `pystow`, `numpy`), `numpy`, `pillow`, `pystow`, locked in `uv.lock` (no TensorFlow, Keras or OpenCV in it); the Docker build uses `uv sync --locked`. Dev: RDKit (golden InChIKeys, selftest oracle), httpx, pytest-asyncio.
+`decimer==3.1.1` (PyPI; it brings `onnxruntime`, `rdkit`, `pillow`, `pillow-heif`, `pystow`, `numpy`), `numpy`, `pillow`, `pystow`, locked in `uv.lock` (no TensorFlow, Keras or OpenCV in it); the Docker build uses `uv sync --locked`. Dev: RDKit (golden InChIKeys, selftest oracle), httpx, pytest-asyncio.
 
 ## Tests
 

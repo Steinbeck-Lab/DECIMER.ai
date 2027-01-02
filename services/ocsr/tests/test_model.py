@@ -654,7 +654,7 @@ def test_the_real_predictors_load_both_models_up_front_and_ask_for_them_by_name(
     assert predict_v3("ARRAY") == ("CC", None, False, MOLBLOCK, "image")  # type: ignore[arg-type]
     assert predict_v2("ARRAY") == ("CC", [("C", 0.5), ("C", 0.75)], False, None, None)  # type: ignore[arg-type]
     assert seen == [
-        ("ARRAY", {"model": "v3", "coordinates": True}),
+        ("ARRAY", {"model": "v3", "coordinates": True, "second_look": False}),
         ("ARRAY", {"model": "v2", "confidence": True}),
     ]
     assert len(loads) == 1

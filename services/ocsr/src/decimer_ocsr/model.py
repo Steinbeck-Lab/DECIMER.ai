@@ -1,8 +1,9 @@
 """The `ocsr` model: reads one chemical structure depiction and returns its SMILES.
 
-Two models, both from the `decimer` package (3.0) on ONNX Runtime, no TensorFlow:
+Two models, both from the `decimer` package (3.1) on ONNX Runtime, no TensorFlow:
 
-- `v3` (default): DECIMER 3 open (MIT), `DECIMER.predict_SMILES(array)`. It gives no confidence.
+- `v3` (default): DECIMER 3 open (MIT), `DECIMER.predict_SMILES(array, second_look=False)`. It gives
+  no confidence.
 - `v2`: DECIMER 2, printed-structure model (CC BY 4.0),
   `DECIMER.predict_SMILES(array, model="v2", confidence=True)`. It gives the SMILES of decimer
   2.8.1 and a confidence per token. The caller chooses it per request with the form field
@@ -243,9 +244,12 @@ def _real_predict_fns() -> tuple[PredictFn, PredictFn]:
     def predict_v3(array: Array) -> Prediction:
         # coordinates=True: the same SMILES as without it, plus the atom positions the model read
         # from the image (a coordinate block decoded after the SMILES).
+        # second_look=False: seg has cut the captions off already, so on this site's inputs the
+        # library's second look reads almost nothing better and costs about twice the readings
+        # (README "The second look").
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            result = predict_SMILES(array, model="v3", coordinates=True)
+            result = predict_SMILES(array, model="v3", coordinates=True, second_look=False)
         return Prediction(
             result.smiles,
             None,
