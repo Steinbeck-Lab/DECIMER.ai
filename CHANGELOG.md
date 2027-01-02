@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.0.1](https://github.com/Steinbeck-Lab/DECIMER.ai/compare/v1.0.0...v1.0.1) (2027-01-02)
+
+
+### Bug fixes
+
+* **api:** cross double bonds without a defined geometry in the drawing ([3104911](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/3104911b3b39e0045919ad3dc1eb120b8a731bf8))
+* **api:** cross double bonds without a defined geometry in the drawing ([ced5745](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/ced57455b9f624c2850bc4a338f8e6c80966ac2f)), closes [#26](https://github.com/Steinbeck-Lab/DECIMER.ai/issues/26)
+* **api:** read a pasted image whole when seg found only pieces of it ([0c13b99](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/0c13b9985c22fa1531d460f9f7600f839a748c06))
+* **api:** read a pasted image whole when seg found only pieces of it ([be5866c](https://github.com/Steinbeck-Lab/DECIMER.ai/commit/be5866c1f3bccfa3f4cf9d6b571da82e9d30bddb)), closes [#27](https://github.com/Steinbeck-Lab/DECIMER.ai/issues/27)
+
 ## 1.0.0 (2026-12-31)
 
 
