@@ -10,7 +10,7 @@ requires-python = "==3.11.*"
 dependencies = [
     # DECIMER 3 (default) and DECIMER 2 (the per-upload toggle), both on ONNX Runtime: no
     # TensorFlow, Keras or OpenCV any more.
-    "decimer==3.0.1",
+    "decimer==3.1.1",
     "decimer-service",
     "numpy>=1.26.3",
     "pillow>=13.0.0",
