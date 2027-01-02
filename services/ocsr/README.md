@@ -2,7 +2,7 @@
 
 DECIMER (OCSR) model service. It receives **one image of a chemical structure** (normally a crop from `seg`) and returns its SMILES. It builds on the shared skeleton in `../common` (`decimer_service.create_app`), so `/healthz`, `/readyz`, the bounded `/infer` queue, and the 422/500/503 behaviour are described in `../common/README.md`. `decimer_ocsr.app` holds the production wiring (`LIMITS`, `build_app()`), as in `seg` and `cls`.
 
-The models come from `decimer==3.1.1` (PyPI), on ONNX Runtime and Python 3.11, CPU only, **no TensorFlow, Keras or OpenCV**. Two models, both loaded at start-up, one inference at a time:
+The models come from `decimer==3.1.2` (PyPI), on ONNX Runtime and Python 3.11, CPU only, **no TensorFlow, Keras or OpenCV**. Two models, both loaded at start-up, one inference at a time:
 
 | `model` form field | Model | Licence | What the answer has |
 |---|---|---|---|
@@ -91,7 +91,7 @@ decimer 3.1 can read an image again when one reading may not be enough (`second_
 | crops of single images (182) | 140 | 140 | 1.03 | 1.58 |
 | crops of PDF pages (200, no labels) | | | 1.04 | 2.32 |
 
-On a busy machine 5 of these 846 inputs took longer than the worker's timeout (120 s) with the second look, and none without it. What the service does get from 3.1 is speed on a strongly coloured background: 3.0 turned black ink on red into a blank image, decoded that to the token limit, and only the second reading of rule C gave the answer. Twelve golden crops on red took 33 s each with 3.0.1 and 6 s with 3.1.1, with the same answers. Coloured ink on a dark background (yellow on dark grey, red on black) is still lost in both versions.
+On a busy machine 5 of these 846 inputs took longer than the worker's timeout (120 s) with the second look, and none without it. What the service does get from 3.1 is the preprocessing for coloured and dark backgrounds. Speed on a strong colour: 3.0 turned black ink on red into a blank image, decoded that to the token limit, and only the second reading of rule C gave the answer. Twelve golden crops on red took 33 s each with 3.0.1 and 6 s with 3.1.1, with the same answers. Dark mode: coloured atom labels and lines on a dark background were faint or gone until 3.1.2. Forty molecules drawn in RDKit's dark mode on three dark backgrounds, read with this service's setting: 53 of 120 right with 3.1.1, 120 of 120 with 3.1.2.
 
 ### Pixel modes and preprocessing
 
@@ -146,7 +146,7 @@ Each folder has the files the library reads (`REQUIRED_FILES`, checked by `_requ
 
 ## Dependencies
 
-`decimer==3.1.1` (PyPI; it brings `onnxruntime`, `rdkit`, `pillow`, `pillow-heif`, `pystow`, `numpy`), `numpy`, `pillow`, `pystow`, locked in `uv.lock` (no TensorFlow, Keras or OpenCV in it); the Docker build uses `uv sync --locked`. Dev: RDKit (golden InChIKeys, selftest oracle), httpx, pytest-asyncio.
+`decimer==3.1.2` (PyPI; it brings `onnxruntime`, `rdkit`, `pillow`, `pillow-heif`, `pystow`, `numpy`), `numpy`, `pillow`, `pystow`, locked in `uv.lock` (no TensorFlow, Keras or OpenCV in it); the Docker build uses `uv sync --locked`. Dev: RDKit (golden InChIKeys, selftest oracle), httpx, pytest-asyncio.
 
 ## Tests
 
