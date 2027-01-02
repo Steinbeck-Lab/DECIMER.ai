@@ -17,6 +17,10 @@ are exactly those of running the four stages one after the other:
   exactly one structure covering at least `SINGLE_IMAGE_WHOLE_FRACTION` of the image recognises
   the whole image instead of seg's crop: the image is already a tight crop and seg's box can clip
   its edge. The result's box is then the whole image, as for the zero-structure fallback below.
+* In such a job seg can also miss the drawing and box only pieces of it (a wavy bond, a lone atom
+  label). When cls says of every crop that it is no structure, and of the whole image that it is
+  one, the crops are dropped and the image is recognised whole, as if seg had found nothing. The
+  recognise stage stays active until that is decided.
 * A job of SEVERAL uploaded images never calls seg (the earlier Laravel version of decimer.ai
   never segmented such an upload): each image is one structure, read whole by ocsr and cls,
   numbered in image order, and its box is the whole image. The images are numbered by the same
@@ -339,6 +343,9 @@ _WARNING_RANK = {
     StageName.CHECK: 4,
 }
 
+# The warnings that are about one numbered crop.
+_CROP_WARNINGS = {"fragments_trimmed", "recognition_failed", "classification_failed"}
+
 Render = Callable[[], Awaitable[Page | None]]
 
 
@@ -405,6 +412,7 @@ class _Run:
         self.chem_hung = False
         self.single_image = False
         self.whole_images = False  # several images: read whole, seg is never called
+        self._cut_from_image = False  # a single image: its crops are what seg cut out of it
         self.crops: list[Crop] = []  # numbered crops, as they were released: result order
         self.recognitions: dict[int, Recognition] = {}  # by crop index
         self.chemistry: dict[int, Chemistry] = {}
@@ -493,6 +501,8 @@ class _Run:
                     group.create_task(self._page(position, render))
         except ExceptionGroup as failures:
             raise _chosen(failures) from None
+        if self._no_crop_is_a_structure():
+            await self._read_whole_if_it_is_a_structure()
         await self._finish_check()
 
     async def _crop_capacity(self) -> int:
@@ -627,7 +637,7 @@ class _Run:
             )
             if whole is not None:
                 return whole
-        return await asyncio.to_thread(
+        parts = await asyncio.to_thread(
             write_parts,
             self.folder,
             page_index=page.index,
@@ -635,6 +645,8 @@ class _Run:
             keep=self.deps.settings.max_structures,
             source=scaling,
         )
+        self._cut_from_image = self.single_image and parts.found > 0
+        return parts
 
     def _whole_image_if_it_fills_the_frame(
         self, page: Page, segments: list[Segment], scaling: Scaling | None
@@ -755,8 +767,77 @@ class _Run:
     # --- recognise and check, a crop at a time ---
 
     def _recognition_may_be_done(self) -> None:
-        if self._segmentation_done and self._recognising == 0:
+        if (
+            self._segmentation_done
+            and self._recognising == 0
+            and not self._no_crop_is_a_structure()  # the whole image may have to be recognised
+        ):
             self._stages.finish(StageName.RECOGNISE)
+
+    def _no_crop_is_a_structure(self) -> bool:
+        """A single image of which seg cut out crops that are, all of them, no structures to cls. A
+        crop cls gave no answer for, or one beyond the cap, could be one: then the answer is no."""
+        return (
+            self._cut_from_image
+            and self.job.structures_dropped == 0
+            and len(self.recognitions) == len(self.crops)
+            and all(found.is_structure is False for found in self.recognitions.values())
+        )
+
+    async def _read_whole_if_it_is_a_structure(self) -> None:
+        """seg found pieces of the drawing, not the drawing: when cls calls the whole image a
+        structure, the image takes the place of its pieces, as when seg finds nothing. Every crop
+        has been recognised and checked by now; nothing else of this job is running."""
+        if await self._is_a_structure(self._pages[0]):
+            log.info(
+                "job %s: none of the %d crops is a structure, the image is: recognised whole",
+                self.job.id,
+                len(self.crops),
+            )
+            await asyncio.to_thread(_remove_crops, self.crops)
+            self._forget_crops()
+            whole = await asyncio.to_thread(self._whole_page_crop)
+            self.crops.append(whole)
+            self._recognising += 1
+            self.job.structures_found = 1
+            self._cut_from_image = False
+            await self._crop(whole)
+        else:
+            self._cut_from_image = False  # the crops stay: the stage can end
+            self._recognition_may_be_done()
+
+    def _forget_crops(self) -> None:
+        """Drop the crops and what was found and said about them (`Structure <n>: ...`)."""
+        self.crops.clear()
+        self.recognitions.clear()
+        self.chemistry.clear()
+        self.coordinate_source.clear()
+        said = [
+            (rank, warning)
+            for rank, warning in zip(self._ranks, self.job.warnings, strict=True)
+            if warning.code not in _CROP_WARNINGS
+        ]
+        self._ranks = [rank for rank, _ in said]
+        self.job.warnings = [warning for _, warning in said]
+
+    async def _is_a_structure(self, page: Page) -> bool:
+        """What cls says about a whole page. No answer is a no, without a warning: the crops stay,
+        and each of them has its own answer."""
+        try:
+            png = await asyncio.to_thread(self._model_input, page.path)
+            return (await self.services.classify(png)).is_structure
+        except (OSError, ValueError, ServiceError) as error:
+            log.warning("job %s: the whole image: %s", self.job.id, error)
+            return False
+
+    def _model_input(self, image: Path) -> bytes:
+        """The image at `image`, fitted to what ocsr and cls take. Synchronous (a thread)."""
+        return fit_png(
+            image.read_bytes(),
+            max_pixels=self.worker.model_input_max_pixels,
+            max_side=self.worker.model_input_max_side,
+            max_bytes=self.worker.model_input_max_bytes,
+        ).data
 
     async def _crop(self, crop: Crop) -> None:
         """One crop from its place to its check: ocsr and cls, then RDKit."""
@@ -777,21 +858,11 @@ class _Run:
 
     async def _recognise_crop(self, crop: Crop) -> Recognition:
         number = crop.index + 1
-        settings = self.worker
-
-        def prepare() -> bytes:
-            return fit_png(
-                crop.path.read_bytes(),
-                max_pixels=settings.model_input_max_pixels,
-                max_side=settings.model_input_max_side,
-                max_bytes=settings.model_input_max_bytes,
-            ).data
-
         # The ocsr slot first, the crop after (as for seg pages): the crops in memory are at most
         # the slots of ocsr. cls takes its own slot for the same image, a moment later.
         async with self.services.slot("ocsr") as lease:
             try:
-                png = await asyncio.to_thread(prepare)
+                png = await asyncio.to_thread(self._model_input, crop.path)
             except (OSError, ValueError) as error:
                 log.warning("job %s: structure %d: %s", self.job.id, number, error)
                 self._not_recognised(number)
@@ -1058,6 +1129,11 @@ def _find_inputs(input_dir: Path) -> _Inputs:
 def _remove_parts(folder: Path) -> None:
     for part in folder.glob(PART_PATTERN):
         part.unlink(missing_ok=True)
+
+
+def _remove_crops(crops: list[Crop]) -> None:
+    for crop in crops:
+        crop.path.unlink(missing_ok=True)
 
 
 def _finalise(folder: Path, released: Released[CropRef]) -> list[Crop]:
